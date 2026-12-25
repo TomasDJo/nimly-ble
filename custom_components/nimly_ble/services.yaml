@@ -33,17 +33,11 @@ set_pin:
         text:
     person:
       name: Person
-      description: Who it belongs to. Use Name instead for guests.
-      required: false
+      description: Who it belongs to.
+      required: true
       selector:
         entity:
           domain: person
-    name:
-      name: Name
-      description: For guests who are not a person in Home Assistant.
-      required: false
-      selector:
-        text:
     slot:
       name: Slot
       description: Leave empty for the first slot not in the user list. An occupied slot may be overwritten.
@@ -66,17 +60,11 @@ enroll_fingerprint:
           integration: nimly_ble
     person:
       name: Person
-      description: Who it belongs to. Use Name instead for guests.
-      required: false
+      description: Who it belongs to.
+      required: true
       selector:
         entity:
           domain: person
-    name:
-      name: Name
-      description: For guests who are not a person in Home Assistant.
-      required: false
-      selector:
-        text:
     slot:
       name: Slot
       description: Leave empty for the first slot not in the user list. An occupied slot may be overwritten.
@@ -99,17 +87,11 @@ enroll_rfid:
           integration: nimly_ble
     person:
       name: Person
-      description: Who it belongs to. Use Name instead for guests.
-      required: false
+      description: Who it belongs to.
+      required: true
       selector:
         entity:
           domain: person
-    name:
-      name: Name
-      description: For guests who are not a person in Home Assistant.
-      required: false
-      selector:
-        text:
     slot:
       name: Slot
       description: Leave empty for the first slot not in the user list. An occupied slot may be overwritten.
@@ -173,17 +155,11 @@ assign:
           mode: box
     person:
       name: Person
-      description: Who it belongs to. Use Name instead for guests.
-      required: false
+      description: Who it belongs to.
+      required: true
       selector:
         entity:
           domain: person
-    name:
-      name: Name
-      description: For guests who are not a person in Home Assistant.
-      required: false
-      selector:
-        text:
 
 unassign:
   name: Remove assignment

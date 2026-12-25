@@ -26,6 +26,8 @@ from .ble import (
     LockStatus,
     LockStatusId,
     Session,
+    UserAdded,
+    UserAddedStatusId,
     authenticate_owner,
     commands,
     responses,
@@ -34,6 +36,7 @@ from .const import CONF_ADDRESS, CONF_ENROLLMENT, DOMAIN, SCAN_RESPONSE_TIMEOUT_
 from .ha_bluetooth import async_open_session
 
 SLOTS = {"pin": PIN_SLOTS, "fingerprint": FINGERPRINT_SLOTS, "rfid": RFID_SLOTS}
+USER_ADDED_TIMEOUT_S = 2
 LABELS = {"pin": "PIN", "fingerprint": "Fingerprint", "rfid": "Tag"}
 CLEAR = {
     "pin": commands.pin_code_clear,
@@ -51,7 +54,7 @@ type Key = tuple[str, int]
 
 @dataclass(frozen=True, slots=True)
 class Owner:
-    """Who a credential belongs to: a person entity, or just a name."""
+    """Who a credential belongs to. No name means it is on the lock but nobody is connected to it."""
 
     name: str
     person: str | None = None
@@ -122,6 +125,8 @@ class NimlyLock:
     def async_unlocked(self, method: str | None, slot: int | None) -> None:
         """Somebody unlocked, as Zigbee2MQTT tells it."""
         owner = self.users.get((method, slot)) if method is not None and slot is not None else None
+        if owner and not owner.name:
+            owner = None
         if owner:
             name = self.owner_name(owner)
         elif method is None:
@@ -213,8 +218,12 @@ class NimlyLock:
                 return candidate
         raise ServiceValidationError(f"No free {LABELS[kind]} slots")
 
-    async def async_set_pin(self, pin: str, owner: Owner | None, slot: int | None) -> int:
+    async def async_set_pin(self, pin: str, owner: Owner, slot: int | None) -> int:
         slot = self._pick_slot("pin", slot)
+        # The lock overwrites a PIN without a word, so this list is the only guard.
+        current = self.users.get(("pin", slot))
+        if current and current.name and current.person != owner.person:
+            raise ServiceValidationError(f"PIN {slot} belongs to {self.owner_name(current)}. Delete it first, or use another ID")
         command = _build(commands.pin_code_set, slot, pin)
 
         async def action(session: Session) -> None:
@@ -224,15 +233,50 @@ class NimlyLock:
         await self._run(action)
         return slot
 
-    async def async_scan(self, kind: str, owner: Owner | None, slot: int | None) -> int:
+    async def async_scan(self, kind: str, owner: Owner, slot: int | None) -> int:
+        """Without a slot, take the first one the lock itself says is free."""
+        automatic = slot is None
         slot = self._pick_slot(kind, slot)
         build, parse = SCAN[kind]
 
+        async def scan(session: Session, slot: int) -> bool:
+            """False when the slot was taken: the lock then answers OK at once, but adds nothing."""
+            added: asyncio.Future[UserAddedStatusId] = self.hass.loop.create_future()
+
+            @callback
+            def on_event(event: Any) -> None:
+                if isinstance(event, UserAdded) and event.slot == slot and not added.done():
+                    added.set_result(event.status)
+
+            remove = session.add_event_listener(on_event)
+            try:
+                result = await session.request(build(slot), parse, skip_app_gates=True)
+                if result.status != LockStatusId.OK:
+                    status = getattr(result.status, "name", result.status)
+                    raise BleError(f"The lock did not save the {LABELS[kind].lower()} ({status})")
+                try:
+                    # Seen to arrive just after the answer.
+                    status = await asyncio.wait_for(added, USER_ADDED_TIMEOUT_S)
+                except TimeoutError:
+                    return True
+            finally:
+                remove()
+            if status is UserAddedStatusId.NOT_ADDED:
+                raise BleError(f"The lock did not save the {LABELS[kind].lower()}")
+            return status is not UserAddedStatusId.SLOT_OCCUPIED
+
         async def action(session: Session) -> None:
-            result = await session.request(build(slot), parse, skip_app_gates=True)
-            if result.status != LockStatusId.OK:
-                status = getattr(result.status, "name", result.status)
-                raise BleError(f"The lock did not save the {LABELS[kind].lower()} ({status})")
+            nonlocal slot
+            while not await scan(session, slot):
+                if (kind, slot) not in self.users:
+                    self.users[kind, slot] = Owner("")
+                    await self._save_users()
+                if not automatic:
+                    raise BleError(f"{LABELS[kind]} {slot} is already in use on the lock. Delete it first, or use another ID")
+                try:
+                    slot = self._pick_slot(kind, None)
+                except ServiceValidationError as err:
+                    raise BleError(str(err)) from err
             await self._remember(kind, slot, owner)
 
         await self._run(action, response_timeout=SCAN_RESPONSE_TIMEOUT_S)
@@ -245,7 +289,7 @@ class NimlyLock:
             await session.send(CLEAR[kind](slot), skip_app_gates=True)
             owner = self.users.pop((kind, slot), None)
             await self._save_users()
-            self.last_result = f"{LABELS[kind]} removed from slot {slot}" + (f" ({owner.name})" if owner else "")
+            self.last_result = f"{LABELS[kind]} removed from slot {slot}" + (f" ({owner.name})" if owner and owner.name else "")
 
         await self._run(action)
 
@@ -258,9 +302,8 @@ class NimlyLock:
         await self._save_users()
         self._notify()
 
-    async def _remember(self, kind: str, slot: int, owner: Owner | None) -> None:
+    async def _remember(self, kind: str, slot: int, owner: Owner) -> None:
         label = LABELS[kind]
-        owner = owner or self.users.get((kind, slot)) or Owner(f"{label} {slot}")
         self.users[kind, slot] = owner
         await self._save_users()
         self.last_result = f"{label} saved in slot {slot} ({owner.name})"[:255]

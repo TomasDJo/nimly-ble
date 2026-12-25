@@ -20,12 +20,14 @@ from .fake_lock import CommandId, FakeLock, Status
 
 ADDRESS = "AA:BB:CC:DD:EE:01"
 OTHER = "AA:BB:CC:DD:EE:02"
-LOCK = "lock.hovedd"
+T, M = "person.tomas", "person.marianne"
 
 
 @pytest.fixture(autouse=True)
 def _enable(enable_custom_integrations, enable_bluetooth, tmp_path, hass):
     hass.config.config_dir = str(tmp_path)
+    hass.states.async_set(T, "home", {"friendly_name": "Tomas"})
+    hass.states.async_set(M, "home", {"friendly_name": "Marianne"})
 
 
 @pytest.fixture
@@ -187,12 +189,12 @@ async def test_lock_unlock_and_battery(hass, lock):
 async def test_users(hass, lock):
     entry, _ = await added(hass, lock)
     call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
-    await call("enroll_fingerprint", {"name": "Tomas"})
-    await call("enroll_rfid", {})
-    await call("assign", {"type": "fingerprint", "slot": 151, "name": "Already there"})
-    await call("enroll_fingerprint", {"name": "Next"})
+    await call("enroll_fingerprint", {"person": T})
+    await call("enroll_rfid", {"person": T})
+    await call("assign", {"type": "fingerprint", "slot": 151, "person": M})
+    await call("enroll_fingerprint", {"person": T})
     assert [(u["slot"], u["name"]) for u in users(hass)] == [
-        (150, "Tomas"), (151, "Already there"), (152, "Next"), (900, "Tag 900"),
+        (150, "Tomas"), (151, "Marianne"), (152, "Tomas"), (900, "Tomas"),
     ]
     await call("clear_slot", {"slot": 150})
     await call("unassign", {"type": "fingerprint", "slot": 151})
@@ -206,7 +208,7 @@ async def test_failed_scan_is_not_listed(hass, lock):
     await added(hass, lock)
     lock.prepare = lambda link: link.payload_overrides.update({CommandId.FINGERPRINT_SCAN: bytes([150, 0, 5])})
     with pytest.raises(HomeAssistantError, match="NO_SPACE_LEFT"):
-        await hass.services.async_call(DOMAIN, "enroll_fingerprint", {"name": "X"}, blocking=True)
+        await hass.services.async_call(DOMAIN, "enroll_fingerprint", {"person": T}, blocking=True)
     assert users(hass) == []
     assert result_text(hass).startswith("Failed")
 
@@ -224,7 +226,7 @@ async def test_bad_input_never_connects(hass, lock):
     await added(hass, lock)
     count = len(lock.links)
     for service, data in (
-        ("set_pin", {"pin": "12"}), ("set_pin", {"pin": "1234", "slot": 150}),
+        ("set_pin", {"pin": "12", "person": T}), ("set_pin", {"pin": "1234", "slot": 150, "person": T}), ("set_pin", {"pin": "1234", "person": "person.nobody"}),
         ("set_master_pin", {"pin": "abcd"}), ("clear_slot", {"slot": 0}), ("clear_slot", {"slot": 1, "device_id": "x"}),
     ):
         with pytest.raises(ServiceValidationError):
@@ -238,7 +240,7 @@ async def test_pin_over_websocket_leaves_no_trace(hass, lock, hass_ws_client, ha
     device = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)[0]
     events = []
     hass.bus.async_listen("call_service", lambda event: events.append(event))
-    message = {"type": "nimly_ble/set_pin", "device_id": device.id, "pin": "83174629", "name": "Guest"}
+    message = {"type": "nimly_ble/set_pin", "device_id": device.id, "pin": "83174629", "person": T}
     client = await hass_ws_client(hass)
     await client.send_json_auto_id(message)
     assert (await client.receive_json())["result"] == {"slot": 800}
@@ -322,7 +324,6 @@ async def linked(hass, lock, key=True):
 
 async def test_who_unlocked(hass, lock):
     entry, sensors = await linked(hass, lock)
-    hass.states.async_set("person.tomas", "home", {"friendly_name": "Tomas"})
     call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
     await call("assign", {"type": "pin", "slot": 1, "person": "person.tomas"})
     await call("enroll_fingerprint", {"person": "person.tomas"})
@@ -347,11 +348,8 @@ async def test_who_unlocked(hass, lock):
     assert len(set(seen)) == 6
 
     await zigbee_says(hass, sensors, "unlock", "1", "keypad")
-    hass.states.async_set("person.tomas", "home", {"friendly_name": "T"})
     with pytest.raises(ServiceValidationError):
         await call("assign", {"type": "pin", "slot": 2, "person": "person.nobody"})
-    with pytest.raises(ServiceValidationError):
-        await call("assign", {"type": "pin", "slot": 2})
 
 
 async def test_restart_is_not_an_unlock(hass, lock):
@@ -374,11 +372,11 @@ async def test_lock_without_key_then_reset(hass, lock):
     entry, sensors = await linked(hass, lock, key=False)
     assert not lock.links and not [s for s in hass.states.async_all("lock") if s.entity_id != "lock.z"]
     call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
-    await call("assign", {"type": "pin", "slot": 3, "name": "Guest"})
+    await call("assign", {"type": "pin", "slot": 3, "person": M})
     await zigbee_says(hass, sensors, "unlock", "3", "keypad")
-    assert last_unlock(hass).state == "Guest"
+    assert last_unlock(hass).state == "Marianne"
     with pytest.raises(ServiceValidationError, match="Bluetooth key"):
-        await call("set_pin", {"pin": "1234"})
+        await call("set_pin", {"pin": "1234", "person": T})
     assert not lock.links
 
     await advertise(hass)
@@ -387,9 +385,9 @@ async def test_lock_without_key_then_reset(hass, lock):
     )
     result = await submit(hass, flow)
     assert result["reason"] == "reconfigure_successful", result
-    assert entry.data["enrollment"] and [u["name"] for u in users(hass)] == ["Guest"]
+    assert entry.data["enrollment"] and [u["name"] for u in users(hass)] == ["Marianne"]
     await advertise(hass, device_id=Enrollment.from_dict(entry.data["enrollment"]).device_id)
-    await call("set_pin", {"pin": "1234", "name": "New"})
+    await call("set_pin", {"pin": "1234", "person": T})
     assert lock.pins == {800: "1234"}
 
 
@@ -421,3 +419,25 @@ async def test_old_user_list_is_kept(hass, lock, hass_storage):
     await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert users(hass) == [{"type": "fingerprint", "slot": 150, "person": None, "name": "Tomas"}]
+
+
+async def test_occupied_slots(hass, lock):
+    """As a real Code PRO answers: OK at once, then SLOT_OCCUPIED, and no scan."""
+    await added(hass, lock)
+    lock.fingerprints |= {150, 151}
+    call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
+    with pytest.raises(HomeAssistantError, match="already in use"):
+        await call("enroll_fingerprint", {"person": T, "slot": 151})
+    assert [(u["slot"], u["name"]) for u in users(hass)] == [(151, "")]
+    await call("enroll_fingerprint", {"person": T})
+    assert [(u["slot"], u["name"]) for u in users(hass)] == [(150, ""), (151, ""), (152, "Tomas")]
+    await call("assign", {"type": "fingerprint", "slot": 150, "person": M})
+    with pytest.raises(HomeAssistantError, match="already in use"):
+        await call("enroll_fingerprint", {"person": T, "slot": 150})
+    assert users(hass)[0]["name"] == "Marianne"
+
+    await call("set_pin", {"pin": "1111", "person": T})
+    with pytest.raises(ServiceValidationError, match="belongs to Tomas"):
+        await call("set_pin", {"pin": "2222", "person": M, "slot": 800})
+    await call("set_pin", {"pin": "3333", "person": T, "slot": 800})
+    assert lock.pins == {800: "3333"}

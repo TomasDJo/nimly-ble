@@ -96,14 +96,11 @@ def _find_lock(hass: HomeAssistant, device_id: str | None) -> NimlyLock:
     return entries[0].runtime_data
 
 
-def _owner(hass: HomeAssistant, data: dict[str, Any]) -> Owner | None:
-    if person := data.get("person"):
-        state = hass.states.get(person)
-        if state is None or state.domain != "person":
-            raise ServiceValidationError(f"{person} is not a person")
-        return Owner(state.name, person)
-    name = data.get("name", "").strip()
-    return Owner(name) if name else None
+def _owner(hass: HomeAssistant, person: str) -> Owner:
+    state = hass.states.get(person)
+    if state is None or state.domain != "person":
+        raise ServiceValidationError(f"{person} is not a person in Home Assistant")
+    return Owner(state.name, person)
 
 
 @websocket_api.websocket_command(
@@ -112,7 +109,6 @@ def _owner(hass: HomeAssistant, data: dict[str, Any]) -> Owner | None:
         vol.Required("device_id"): str,
         vol.Required("pin"): str,
         vol.Optional("master", default=False): bool,
-        vol.Optional("name"): str,
         vol.Optional("person"): str,
         vol.Optional("slot"): int,
     }
@@ -127,7 +123,7 @@ async def ws_set_pin(hass: HomeAssistant, connection: websocket_api.ActiveConnec
             await lock.async_set_master_pin(msg["pin"])
             slot = 0
         else:
-            slot = await lock.async_set_pin(msg["pin"], _owner(hass, msg), msg.get("slot"))
+            slot = await lock.async_set_pin(msg["pin"], _owner(hass, msg.get("person", "")), msg.get("slot"))
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "nimly_ble_error", str(err))
         return
@@ -143,28 +139,31 @@ def _register_services(hass: HomeAssistant) -> None:
         async_register_admin_service(hass, DOMAIN, name, handle, schema)
 
     slot = {vol.Required("slot"): vol.Coerce(int)}
-    owner = {vol.Optional("name"): cv.string, vol.Optional("person"): cv.entity_domain("person")}
+    owner = {vol.Required("person"): cv.entity_domain("person")}
     new_user = {**owner, vol.Optional("slot"): vol.Coerce(int)}
     existing = {
         vol.Required("type"): vol.In(list(SLOTS)),
         vol.Required("slot"): vol.All(vol.Coerce(int), vol.Range(0, 999)),
     }
 
-    async def assign(lock: NimlyLock, data: dict[str, Any]) -> None:
-        if (new_owner := _owner(hass, data)) is None:
-            raise ServiceValidationError("Choose a person or enter a name")
-        await lock.async_assign(data["type"], data["slot"], new_owner)
-
     register("set_master_pin", {vol.Required("pin"): cv.string}, lambda lock, d: lock.async_set_master_pin(d["pin"]))
     register(
         "set_pin",
         {vol.Required("pin"): cv.string, **new_user},
-        lambda lock, d: lock.async_set_pin(d["pin"], _owner(hass, d), d.get("slot")),
+        lambda lock, d: lock.async_set_pin(d["pin"], _owner(hass, d["person"]), d.get("slot")),
     )
     register(
-        "enroll_fingerprint", new_user, lambda lock, d: lock.async_scan("fingerprint", _owner(hass, d), d.get("slot"))
+        "enroll_fingerprint",
+        new_user,
+        lambda lock, d: lock.async_scan("fingerprint", _owner(hass, d["person"]), d.get("slot")),
     )
-    register("enroll_rfid", new_user, lambda lock, d: lock.async_scan("rfid", _owner(hass, d), d.get("slot")))
+    register(
+        "enroll_rfid", new_user, lambda lock, d: lock.async_scan("rfid", _owner(hass, d["person"]), d.get("slot"))
+    )
     register("clear_slot", slot, lambda lock, d: lock.async_clear(d["slot"]))
-    register("assign", {**existing, **owner}, assign)
+    register(
+        "assign",
+        {**existing, **owner},
+        lambda lock, d: lock.async_assign(d["type"], d["slot"], _owner(hass, d["person"])),
+    )
     register("unassign", existing, lambda lock, d: lock.async_assign(d["type"], d["slot"], None))

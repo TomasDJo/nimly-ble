@@ -29,7 +29,7 @@ If the card is missing right after installing, reload the browser page.
 
 ### People
 
-Every PIN, fingerprint and tag belongs to a Home Assistant person, or to a plain name for guests. The lock cannot list what is on it, so the list is Home Assistant's own. For something added at the keypad, in Zigbee2MQTT or in another app, tick **Already on the lock** in the card and enter its ID. Saving to an ID that is already in use on the lock may overwrite it.
+Every PIN, fingerprint and tag belongs to a Home Assistant person. Add guests as persons too; they do not need a login. The lock cannot list what is on it, so the list is Home Assistant's own. For something added at the keypad, in Zigbee2MQTT or in another app, tick **It is already on the lock** in the card and enter its ID. That only adds it to the person; nothing changes on the lock. For new fingerprints and tags the first free ID is used, and IDs the lock reports as taken show up in the list so you can choose a person. The lock does not report this for PINs: saving to an ID that already has a PIN replaces it.
 
 ### Who unlocked (Zigbee2MQTT)
 

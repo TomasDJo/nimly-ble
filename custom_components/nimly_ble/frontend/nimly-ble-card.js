@@ -32,7 +32,7 @@ const icon = (name) => {
 const STYLE = `
   .body { padding: 16px; display: grid; gap: 16px; }
   .row { display: flex; align-items: center; gap: 12px; }
-  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .grow { flex: 1; min-width: 0; overflow-wrap: break-word; }
   .title { font-size: 1.25em; font-weight: 500; }
   .sub { color: var(--secondary-text-color); font-size: 0.9em; }
   .error { color: var(--error-color); }
@@ -45,10 +45,13 @@ const STYLE = `
     font: inherit; cursor: pointer; min-height: 40px; padding: 0 16px; border-radius: 8px;
     border: 1px solid var(--divider-color); background: none; color: var(--primary-text-color);
   }
+  .users .row { gap: 8px; }
+  .users button { padding: 0 10px; }
   button.primary { background: var(--primary-color); border-color: var(--primary-color); color: var(--text-primary-color); }
   button.danger { background: var(--error-color); border-color: var(--error-color); color: #fff; }
   button:disabled { opacity: 0.5; cursor: default; }
   button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--primary-color); outline-offset: 2px; }
+  a { color: var(--primary-color); }
   form { display: grid; gap: 12px; }
   label { display: grid; gap: 4px; font-size: 0.9em; color: var(--secondary-text-color); }
   input, select {
@@ -105,29 +108,39 @@ class NimlyBleCard extends HTMLElement {
     this._message.setAttribute("role", "status");
 
     this._existing = el("input", { type: "checkbox", onchange: () => this._updateForm() });
-    this._existingField = el("label", { className: "check" }, this._existing, "Already on the lock, only choose who it belongs to");
-    this._who = el("select", { onchange: () => this._updateForm(false) });
+    this._existingField = el("label", { className: "check" }, this._existing, "It is already on the lock, just add it to a person");
+    this._who = el("select", { required: true });
     this._type = el("select", { onchange: () => this._updateForm() });
     for (const [value, type] of Object.entries(TYPES)) this._type.append(el("option", { value, textContent: type.label }));
-    this._name = el("input", { type: "text", maxLength: 40, autocomplete: "off" });
     this._pin = el("input", { type: "password", inputMode: "numeric", autocomplete: "new-password", maxLength: 8 });
     this._slot = el("input", { type: "number", inputMode: "numeric" });
     this._whoField = el("label", {}, "Belongs to", this._who);
-    this._nameField = el("label", {}, "Name", this._name);
+    this._whoHint = el(
+      "div",
+      { className: "sub" },
+      "Not in the list? ",
+      el("a", { href: "/config/person", textContent: "Add a person in Home Assistant" }),
+      " first. They do not need a login.",
+    );
     this._pinField = el("label", {}, "PIN, 4 to 8 digits", this._pin);
+    this._existingHint = el("div", {
+      className: "sub",
+      textContent: "This only adds it to the person in Home Assistant. Nothing changes on the lock.",
+    });
     this._slotField = el("label", {}, "ID on the lock", this._slot);
     this._slotHint = el("div", {
       className: "sub",
-      textContent: "The lock cannot list its users. If this ID is already in use on the lock, it may be overwritten.",
+      textContent: "The lock cannot list its PINs. If this ID already has a PIN on the lock, it is replaced.",
     });
     this._submit = el("button", { type: "submit", className: "primary", textContent: "Save to lock" });
     this._form = el(
       "form",
       { hidden: true },
       this._existingField,
+      this._existingHint,
       el("label", {}, "Type", this._type),
       this._whoField,
-      this._nameField,
+      this._whoHint,
       this._pinField,
       this._slotField,
       this._slotHint,
@@ -224,7 +237,7 @@ class NimlyBleCard extends HTMLElement {
     this._lockIcon.setAttribute("icon", lock?.state === "unlocked" ? "mdi:lock-open-variant" : "mdi:lock");
     this._lockButton.hidden = this._unlockButton.hidden = !lock;
 
-    const assignable = last?.method && !this._userList().some((u) => u.type === last.method && u.slot === last.slot);
+    const assignable = last?.method && !this._userList().some((u) => u.name && u.type === last.method && u.slot === last.slot);
     this._assignLast.hidden = !assignable || !this._hass.user?.is_admin || !this._form.hidden;
     if (assignable) this._assignLast.textContent = `Who is ${TYPES[last.method].label} ${last.slot}?`;
 
@@ -252,7 +265,7 @@ class NimlyBleCard extends HTMLElement {
     const owners = Map.groupBy(users, (user) => user.person ?? `name:${user.name}`);
     this._users.replaceChildren(
       ...[...owners.values()].flatMap((owned) => [
-        el("div", { className: "owner", textContent: owned[0].name }),
+        el("div", { className: "owner", textContent: owned[0].name || "Already on the lock, not added to a person" }),
         ...owned.map((user) => this._userRow(user, admin)),
       ]),
     );
@@ -266,7 +279,7 @@ class NimlyBleCard extends HTMLElement {
     const confirming = this._confirming === `${user.type}:${user.slot}`;
     const action = this._onLock(user) ? "Delete" : "Disconnect";
     if (!confirming) {
-      const change = el("button", { textContent: "Change", disabled: this._busy, onclick: () => this._toggleForm(true, user) });
+      const change = el("button", { textContent: user.name ? "Change" : "Add to person", disabled: this._busy, onclick: () => this._toggleForm(true, user) });
       change.setAttribute("aria-label", `Change who ${label} belongs to`);
       row.append(change);
     }
@@ -276,7 +289,7 @@ class NimlyBleCard extends HTMLElement {
       disabled: this._busy,
       onclick: () => this._remove(user),
     });
-    remove.setAttribute("aria-label", `${confirming ? "Confirm: " : ""}${action} ${label}, ${user.name}`);
+    remove.setAttribute("aria-label", `${confirming ? "Confirm: " : ""}${action} ${label}, ${user.name || "no person"}`);
     row.append(remove);
     if (confirming) row.append(el("button", { textContent: "Keep", onclick: () => this._confirm(null) }));
     return row;
@@ -293,16 +306,14 @@ class NimlyBleCard extends HTMLElement {
     if (open) {
       const people = Object.values(this._hass.states).filter((s) => s.entity_id.startsWith("person."));
       this._who.replaceChildren(
+        el("option", { value: "", textContent: "Choose a person", disabled: true, selected: true }),
         ...people.map((s) => el("option", { value: s.entity_id, textContent: s.attributes.friendly_name ?? s.entity_id })),
-        el("option", { value: "", textContent: "Someone else" }),
       );
       const hasKey = Boolean(this._info().has_key);
       this._existing.checked = Boolean(existing) || !hasKey;
       this._existing.disabled = !hasKey;
       if (existing) this._type.value = existing.method ?? existing.type;
-      if (existing?.person) this._who.value = existing.person;
-      else if (existing?.type) this._who.value = "";
-      this._name.value = existing?.type && !existing.person ? existing.name : "";
+      this._who.value = existing?.person ?? "";
       this._say(hasKey ? "" : "Home Assistant has no Bluetooth key for this lock, so it can only connect people to IDs already on it.");
       this._updateForm();
       if (existing) this._slot.value = existing.slot;
@@ -311,7 +322,7 @@ class NimlyBleCard extends HTMLElement {
     this._update();
   }
 
-  _updateForm(resetSlot = true) {
+  _updateForm() {
     const existing = this._existing.checked;
     const master = this._type.querySelector('[value="master"]');
     master.disabled = existing;
@@ -319,12 +330,15 @@ class NimlyBleCard extends HTMLElement {
     const type = this._type.value;
     const slots = TYPES[type].slots;
     this._whoField.hidden = !slots;
-    this._nameField.hidden = !slots || Boolean(this._who.value);
-    this._slotField.hidden = !slots;
-    this._slotHint.hidden = !slots || existing;
+    this._whoHint.hidden = !slots;
+    this._existingHint.hidden = !existing;
+    // For fingerprints and tags the lock itself says which IDs are free.
+    const askSlot = existing || type === "pin";
+    this._slotField.hidden = !askSlot;
+    this._slotHint.hidden = existing || type !== "pin";
     this._pinField.hidden = existing || Boolean(TYPES[type].service);
-    this._submit.textContent = existing ? "Save" : "Save to lock";
-    if (slots && resetSlot) {
+    this._submit.textContent = existing ? "Add to person" : "Save to lock";
+    if (slots) {
       [this._slot.min, this._slot.max] = existing ? [0, 999] : slots;
       const used = new Set(this._userList().filter((u) => u.type === type).map((u) => u.slot));
       let free = slots[0];
@@ -332,9 +346,9 @@ class NimlyBleCard extends HTMLElement {
       this._slot.value = existing ? "" : free;
     }
     // Hidden fields must not block submitting the form.
-    this._name.required = !this._nameField.hidden;
-    this._slot.required = Boolean(slots);
-    this._slot.disabled = !slots;
+    this._who.disabled = !slots;
+    this._slot.required = askSlot;
+    this._slot.disabled = !askSlot;
     this._pin.disabled = this._pinField.hidden;
     this._pin.required = !this._pinField.hidden;
     this._pin.pattern = "[0-9]{4,8}";
@@ -384,7 +398,7 @@ class NimlyBleCard extends HTMLElement {
     this._confirming = null;
     const label = `${TYPES[user.type].label} ${user.slot}`;
     if (!this._onLock(user)) {
-      return this._task("Saving…", `${label} is no longer connected to ${user.name}. It still works on the lock.`, () =>
+      return this._task("Saving…", `${label} is no longer in the list. It still works on the lock.`, () =>
         this._service("unassign", { type: user.type, slot: user.slot }),
       );
     }
@@ -398,8 +412,7 @@ class NimlyBleCard extends HTMLElement {
     const existing = this._existing.checked;
     const { service, wait, label } = TYPES[type];
     const person = this._who.value;
-    const name = person ? this._who.selectedOptions[0].textContent : this._name.value.trim();
-    const owner = person ? { person } : { name };
+    const name = this._who.selectedOptions[0]?.textContent;
     const slot = Number(this._slot.value);
     const pin = this._pin.value;
     let progress = "Saving to the lock…";
@@ -407,12 +420,12 @@ class NimlyBleCard extends HTMLElement {
     else if (wait) progress = `Connecting, this can take a few seconds. When the lock responds: ${wait}`;
     const ok = await this._task(
       progress,
-      type === "master" ? "Master PIN changed." : `${label} ${slot} saved for ${name}.`,
+      type === "master" ? "Master PIN changed." : existing ? `${label} ${slot} added to ${name}.` : `${label} saved for ${name}.`,
       () => {
-        if (existing) return this._service("assign", { type, slot, ...owner });
-        if (service) return this._service(service, { ...owner, slot });
+        if (existing) return this._service("assign", { type, slot, person });
+        if (service) return this._service(service, { person });
         const message = { type: "nimly_ble/set_pin", device_id: this._deviceId(), pin };
-        return this._hass.callWS(type === "master" ? { ...message, master: true } : { ...message, ...owner, slot });
+        return this._hass.callWS(type === "master" ? { ...message, master: true } : { ...message, person, slot });
       },
     );
     this._pin.value = "";

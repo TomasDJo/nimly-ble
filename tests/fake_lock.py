@@ -18,7 +18,7 @@ What the fake assumes about the real lock and nobody has checked:
   needs a completed login first, and is refused with SECURITY_ERROR without.
 - UserAuthFinalize answers with a credentials byte of 1.
 - FingerprintScan and ScanRfidCode send a UserAdded event (CommandRef 128)
-  before their answer.
+  just after their answer. Seen on a Code PRO for an occupied fingerprint slot.
 
 Tests change its behaviour through status_overrides, payload_overrides,
 silent, lost_answers and events_before_answer, and read what it saw in
@@ -313,11 +313,13 @@ class FakeTransport:
         self._scan(received, reader.read_uint16(), self.lock.rfids, const.UserAddedStatusId.RFID_CODE)
 
     def _scan(self, received, slot: int, slots: set[int], added: int) -> None:
+        if slot in slots:
+            added = const.UserAddedStatusId.SLOT_OCCUPIED
         slots.add(slot)
-        event_payload = streams.ByteWriter().write_uint16(slot).write_uint8(added).to_bytes()
-        self.send_response(response.Response(ResponseId.USER_ADDED, response.EVENT_COMMAND_REF, 0, event_payload))
         answer = streams.ByteWriter().write_uint16(slot).write_uint8(const.LockStatusId.OK).to_bytes()
         self._answer(received, payload=answer)
+        event_payload = streams.ByteWriter().write_uint16(slot).write_uint8(added).to_bytes()
+        self.send_response(response.Response(ResponseId.USER_ADDED, response.EVENT_COMMAND_REF, 0, event_payload))
 
     def _on_fingerprint_clear(self, received, reader) -> None:
         self._clear(received, reader.read_uint16(), self.lock.fingerprints)
