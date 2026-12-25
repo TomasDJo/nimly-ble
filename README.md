@@ -84,7 +84,16 @@ Other Nimly/Onesti locks with the Connect Module may work but are untested.
 Locks in range are discovered. Otherwise go to **Settings > Devices & services > Add integration > Nimly BLE Lock Management**.
 
 - **Factory-reset lock:** Home Assistant claims it and creates its owner key. If the connection drops midway, submit again to continue.
-- **Lock with an owner** (set up by an app, hub or another Home Assistant): paste the enrollment JSON for that exact lock. Without it you can still see who unlocks, but adding and removing needs a factory reset first. After the reset, choose **Reconfigure** on the integration.
+- **Lock with an owner** (set up by an app, hub or another Home Assistant): paste the enrollment JSON for that exact lock. Without it you can still see who unlocks, but adding and removing needs a reset first (see below). If you already added it, choose **Reconfigure** on the integration after the reset.
+
+You choose the name in Home Assistant when you add the lock. Closing the window and opening it again starts over and checks the lock again.
+
+### Resetting a lock that has an owner
+
+1. Take the inside unit off so you can reach the Connect Module, the small Zigbee and Bluetooth board. Leave the batteries in.
+2. Hold the button **on the module** for 10-15 seconds. The lock's own Reset button did not remove the Bluetooth owner on the Code PRO this was tested on.
+3. Add the lock in Home Assistant.
+4. Check that it still works in Zigbee2MQTT. If not, pair it again and give it the same name as before; the link to this integration comes back by itself.
 
 ### The owner key
 

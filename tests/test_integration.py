@@ -160,6 +160,46 @@ async def test_import_rejects_the_key_of_another_lock(hass, lock):
         assert (await submit(hass, flow, {"enrollment_json": text}))["errors"] == {"enrollment_json": error}
 
 
+async def reopen(hass, flow):
+    """What the frontend does when the dialog of a discovered lock is opened again."""
+    return await hass.config_entries.flow.async_configure(flow["flow_id"])
+
+
+async def test_reopening_starts_over_and_sees_a_reset(hass, lock):
+    flow = await start(hass, device_id=b"abcdef")
+    assert (await submit(hass, flow))["step_id"] == "import_enrollment"
+    assert (await reopen(hass, flow))["step_id"] == "confirm"
+    assert (await submit(hass, flow))["step_id"] == "import_enrollment"
+    await advertise(hass)
+    assert (await reopen(hass, flow))["step_id"] == "confirm"
+    assert (await submit(hass, flow))["type"] == "create_entry"
+
+
+@pytest.mark.parametrize("heard_again", [True, False])
+async def test_reopening_after_the_lock_was_claimed(hass, lock, heard_again):
+    zigbee_lock(hass)
+    flow = await start(hass)
+    assert (await submit(hass, flow))["step_id"] == "zigbee"
+    if heard_again:
+        await advertise(hass, device_id=(await async_load(hass, ADDRESS)).device_id)
+    assert (await reopen(hass, flow))["step_id"] == "confirm"
+    assert (await submit(hass, flow))["step_id"] == "zigbee"
+    result = await submit(hass, flow, {"zigbee_lock": ZIGBEE})
+    assert result["type"] == "create_entry"
+    assert Enrollment.from_dict(result["data"]["enrollment"]).owner_key == lock.owner_key
+
+
+async def test_name_is_chosen(hass, lock):
+    flow = await start(hass, name="Hoveddø")
+    lock.prepare = lambda link: setattr(link, "closed", True)
+    form = await submit(hass, flow, {"name": " Hoveddør "})
+    assert form["errors"] == {"base": "enroll_failed"}
+    assert form["data_schema"]({}) == {"name": "Hoveddør"}
+    lock.prepare = lambda link: None
+    result = await submit(hass, flow)
+    assert (result["title"], result["data"]["name"]) == ("Hoveddør", "Hoveddør")
+
+
 async def test_import_and_manual_pick(hass, lock):
     entry, enrollment = await added(hass, lock)
     await hass.config_entries.async_remove(entry.entry_id)
@@ -409,6 +449,22 @@ async def test_link_can_be_changed_and_follows_renames(hass, lock):
     await hass.config_entries.options.async_configure(form["flow_id"], {})
     await hass.async_block_till_done()
     assert entry.runtime_data.zigbee_lock is None
+
+
+async def test_link_returns_when_the_lock_is_paired_again(hass, lock):
+    from homeassistant.helpers import entity_registry as er
+    entry, sensors = await linked(hass, lock)
+    registry = er.async_get(hass)
+    for entity in ("lock.z", *sensors.values()):
+        registry.async_remove(entity)
+        hass.states.async_remove(entity)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.zigbee_lock is None
+    sensors = zigbee_lock(hass)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.zigbee_lock == "lock.z"
+    await zigbee_says(hass, sensors, "unlock", "7", "rfid")
+    assert last_unlock(hass).state == "Tag 7"
 
 
 async def test_old_user_list_is_kept(hass, lock, hass_storage):

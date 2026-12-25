@@ -31,6 +31,13 @@ def find_sensors(hass: HomeAssistant, lock_unique_id: str) -> dict[str, str] | N
     return sensors
 
 
+def find_link(hass: HomeAssistant, lock_unique_id: str) -> tuple[str, dict[str, str]] | None:
+    """The entity ids of the lock and its action sensors, or None unless all are there."""
+    lock = er.async_get(hass).async_get_entity_id("lock", "mqtt", lock_unique_id)
+    sensors = find_sensors(hass, lock_unique_id)
+    return (lock, sensors) if lock and sensors else None
+
+
 def linkable_locks(hass: HomeAssistant) -> dict[str, str]:
     """Zigbee2MQTT locks that report who unlocked, as unique id to label."""
     return {
