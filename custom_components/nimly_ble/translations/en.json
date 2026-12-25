@@ -1,0 +1,39 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "user": {
+        "title": "Choose a lock",
+        "description": "These Nimly locks are in Bluetooth range.",
+        "data": {"address": "Lock"}
+      },
+      "confirm": {
+        "title": "Add {name}",
+        "description": "Address: {address}\n\nA factory-reset lock is claimed automatically, which takes a few seconds. If the lock already has an owner, you will be asked for its key."
+      },
+      "import_enrollment": {
+        "title": "This lock already has an owner",
+        "description": "{name} ({address}) was set up by another app, hub or Home Assistant. Paste the enrollment JSON for this exact lock. Without it, factory reset the lock and add it again.",
+        "data": {"enrollment_json": "Enrollment JSON"}
+      }
+    },
+    "abort": {
+      "already_configured": "This lock is already set up.",
+      "not_nimly": "This is not a Nimly lock.",
+      "no_devices_found": "No new Nimly locks found. Wake the lock, or move a Bluetooth proxy closer."
+    },
+    "error": {
+      "enroll_failed": "Setup did not finish. Anything the lock accepted is saved. Wake the lock and submit again to continue.",
+      "invalid_enrollment": "This is not valid enrollment JSON.",
+      "wrong_lock": "This key belongs to a different lock.",
+      "lock_not_found": "The lock is not in range right now. Wake it and try again."
+    }
+  },
+  "entity": {
+    "button": {"refresh_battery": {"name": "Refresh battery"}},
+    "sensor": {
+      "users": {"name": "Users"},
+      "last_result": {"name": "Last result"}
+    }
+  }
+}

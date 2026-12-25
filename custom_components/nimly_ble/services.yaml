@@ -1,155 +1,146 @@
 set_master_pin:
   name: Set master PIN
-  description: Set the master PIN code (slot 0) on the lock.
+  description: Change the master PIN.
   fields:
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
+      selector:
+        device:
+          integration: nimly_ble
     pin:
       name: PIN code
-      description: The master PIN code to set.
+      description: 4 to 8 digits. Home Assistant may keep action data in its history; the dashboard card avoids that.
       required: true
-      example: "1234"
-      selector:
-        text:
-    address:
-      name: Lock address
-      description: Bluetooth address (optional if only one lock configured).
       selector:
         text:
 
 set_pin:
   name: Set user PIN
-  description: Set a user PIN code in a slot (800-899).
+  description: Add or change a user PIN.
   fields:
-    slot:
-      name: Slot
-      description: Slot number (800-899).
-      required: true
-      example: 800
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
       selector:
-        number:
-          min: 800
-          max: 899
+        device:
+          integration: nimly_ble
     pin:
       name: PIN code
-      description: The PIN code to set.
+      description: 4 to 8 digits. Home Assistant may keep action data in its history; the dashboard card avoids that.
       required: true
-      example: "5678"
       selector:
         text:
-    address:
-      name: Lock address
+    name:
+      name: Name
+      description: Shown in the user list.
+      required: false
       selector:
         text:
-
-clear_pin:
-  name: Clear PIN
-  description: Clear a user PIN code slot.
-  fields:
     slot:
       name: Slot
-      description: Slot number (800-899).
-      required: true
+      description: Leave empty for the first slot not in the user list. An occupied slot may be overwritten.
+      required: false
       selector:
         number:
           min: 800
           max: 899
-    address:
-      name: Lock address
-      selector:
-        text:
+          mode: box
 
 enroll_fingerprint:
-  name: Enroll fingerprint
-  description: Start fingerprint enrollment on a slot (150-199). Touch the sensor repeatedly when prompted.
+  name: Add fingerprint
+  description: Then touch the sensor repeatedly until the lock confirms.
   fields:
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
+      selector:
+        device:
+          integration: nimly_ble
+    name:
+      name: Name
+      description: Shown in the user list.
+      required: false
+      selector:
+        text:
     slot:
       name: Slot
-      description: Slot number (150-199).
-      required: true
-      example: 150
+      description: Leave empty for the first slot not in the user list. An occupied slot may be overwritten.
+      required: false
       selector:
         number:
           min: 150
           max: 199
-    address:
-      name: Lock address
-      selector:
-        text:
-
-clear_fingerprint:
-  name: Clear fingerprint
-  description: Clear a fingerprint slot.
-  fields:
-    slot:
-      name: Slot
-      description: Slot number (150-199).
-      required: true
-      selector:
-        number:
-          min: 150
-          max: 199
-    address:
-      name: Lock address
-      selector:
-        text:
+          mode: box
 
 enroll_rfid:
-  name: Enroll RFID tag
-  description: Start RFID tag enrollment on a slot (900-999). Present the tag when prompted.
+  name: Add tag
+  description: Then hold the tag against the lock.
   fields:
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
+      selector:
+        device:
+          integration: nimly_ble
+    name:
+      name: Name
+      description: Shown in the user list.
+      required: false
+      selector:
+        text:
     slot:
       name: Slot
-      description: Slot number (900-999).
-      required: true
-      example: 900
+      description: Leave empty for the first slot not in the user list. An occupied slot may be overwritten.
+      required: false
       selector:
         number:
           min: 900
           max: 999
-    address:
-      name: Lock address
-      selector:
-        text:
+          mode: box
 
-clear_rfid:
-  name: Clear RFID tag
-  description: Clear an RFID tag slot.
+clear_slot:
+  name: Remove user
+  description: Delete the PIN, fingerprint or tag in a slot from the lock.
   fields:
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
+      selector:
+        device:
+          integration: nimly_ble
     slot:
       name: Slot
-      description: Slot number (900-999).
+      description: Slot number.
       required: true
       selector:
         number:
-          min: 900
+          min: 150
           max: 999
-    address:
-      name: Lock address
-      selector:
-        text:
+          mode: box
 
-lock:
-  name: Lock
-  description: Lock the door via BLE.
+name_slot:
+  name: Name a slot
+  description: Change only the name in the user list, for users already on the lock. An empty name removes the slot from the list without touching the lock.
   fields:
-    address:
-      name: Lock address
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
       selector:
-        text:
-
-unlock:
-  name: Unlock
-  description: Unlock the door via BLE.
-  fields:
-    address:
-      name: Lock address
+        device:
+          integration: nimly_ble
+    slot:
+      name: Slot
+      description: Slot number.
+      required: true
       selector:
-        text:
-
-read_battery:
-  name: Read battery
-  description: Read the lock's battery level.
-  fields:
-    address:
-      name: Lock address
+        number:
+          min: 150
+          max: 999
+          mode: box
+    name:
+      name: Name
+      description: Shown in the user list.
+      required: false
       selector:
         text:

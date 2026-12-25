@@ -1,18 +1,16 @@
 {
   "domain": "nimly_ble",
   "name": "Nimly BLE Lock Management",
-  "codeowners": [],
-  "config_flow": true,
-  "dependencies": ["bluetooth"],
-  "documentation": "https://github.com/fredrik-lindseth/onesti-lock",
   "bluetooth": [
     {"service_data_uuid": "0000fd00-0000-1000-8000-00805f9b34fb"}
   ],
-  "iot_class": "local_polling",
-  "requirements": [
-    "bleak>=0.22.3",
-    "bleak-retry-connector>=3.0.0",
-    "cryptography>=41.0.0"
-  ],
-  "version": "0.1.0"
+  "codeowners": ["@TomasDJo"],
+  "config_flow": true,
+  "dependencies": ["bluetooth_adapters", "frontend", "http", "websocket_api"],
+  "documentation": "https://github.com/TomasDJo/nimly-ble",
+  "integration_type": "device",
+  "iot_class": "assumed_state",
+  "issue_tracker": "https://github.com/TomasDJo/nimly-ble/issues",
+  "requirements": [],
+  "version": "0.2.0"
 }

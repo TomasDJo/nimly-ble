@@ -59,7 +59,7 @@ def _require_bluetooth(hass: HomeAssistant) -> None:
         raise BleError("Home Assistant's Bluetooth integration is not set up")
 
 
-def _lock_advertisement(service_info: bluetooth.BluetoothServiceInfoBleak) -> Advertisement | None:
+def lock_advertisement(service_info: bluetooth.BluetoothServiceInfoBleak) -> Advertisement | None:
     data = service_info.service_data.get(ADVERTISING_UUID)
     if data is None:
         return None
@@ -70,9 +70,7 @@ def _lock_advertisement(service_info: bluetooth.BluetoothServiceInfoBleak) -> Ad
 
 
 def _is_wanted(advertisement: Advertisement, device_id: bytes | None) -> bool:
-    if device_id is None:
-        return not advertisement.enrolled
-    return advertisement.matches(device_id)
+    return device_id is None or advertisement.matches(device_id)
 
 
 def _found(service_info: bluetooth.BluetoothServiceInfoBleak, advertisement: Advertisement) -> FoundLock:
@@ -92,7 +90,7 @@ def async_discovered_locks(
     for service_info in bluetooth.async_discovered_service_info(hass, connectable=True):
         if address is not None and service_info.address.upper() != address.upper():
             continue
-        advertisement = _lock_advertisement(service_info)
+        advertisement = lock_advertisement(service_info)
         if advertisement is not None and _is_wanted(advertisement, device_id):
             found.append(_found(service_info, advertisement))
     return found
@@ -118,7 +116,7 @@ async def async_find_lock(
     def _advertised(service_info: bluetooth.BluetoothServiceInfoBleak, _change: bluetooth.BluetoothChange) -> None:
         if result.done() or (address is not None and service_info.address.upper() != address.upper()):
             return
-        advertisement = _lock_advertisement(service_info)
+        advertisement = lock_advertisement(service_info)
         if advertisement is not None and _is_wanted(advertisement, device_id):
             result.set_result(_found(service_info, advertisement))
 
