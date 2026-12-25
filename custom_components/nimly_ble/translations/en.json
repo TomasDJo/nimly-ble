@@ -5,7 +5,9 @@
       "user": {
         "title": "Choose a lock",
         "description": "These Nimly locks are in Bluetooth range.",
-        "data": {"address": "Lock"}
+        "data": {
+          "address": "Lock"
+        }
       },
       "confirm": {
         "title": "Add {name}",
@@ -13,14 +15,24 @@
       },
       "import_enrollment": {
         "title": "This lock already has an owner",
-        "description": "{name} ({address}) was set up by another app, hub or Home Assistant. Paste the enrollment JSON for this exact lock. Without it, factory reset the lock and add it again.",
-        "data": {"enrollment_json": "Enrollment JSON"}
+        "description": "{name} ({address}) was set up by another app, hub or Home Assistant.\n\n**Leave the field empty** to only see who unlocks the door. You can assign the users already on the lock to people, but not add or remove any.\n\n**To manage users too**, factory reset the lock first and add it again, or paste the enrollment JSON for this exact lock.",
+        "data": {
+          "enrollment_json": "Enrollment JSON"
+        }
+      },
+      "zigbee": {
+        "title": "Link the Zigbee2MQTT lock",
+        "description": "Choose the same physical lock in Zigbee2MQTT to see who unlocked {name}. Nothing is changed in Zigbee2MQTT.",
+        "data": {
+          "zigbee_lock": "Zigbee2MQTT lock"
+        }
       }
     },
     "abort": {
       "already_configured": "This lock is already set up.",
       "not_nimly": "This is not a Nimly lock.",
-      "no_devices_found": "No new Nimly locks found. Wake the lock, or move a Bluetooth proxy closer."
+      "no_devices_found": "No new Nimly locks found. Wake the lock, or move a Bluetooth proxy closer.",
+      "reconfigure_successful": "The lock now has a Bluetooth key. Its users were kept."
     },
     "error": {
       "enroll_failed": "Setup did not finish. Anything the lock accepted is saved. Wake the lock and submit again to continue.",
@@ -30,10 +42,37 @@
     }
   },
   "entity": {
-    "button": {"refresh_battery": {"name": "Refresh battery"}},
+    "button": {
+      "refresh_battery": {
+        "name": "Refresh battery"
+      }
+    },
     "sensor": {
-      "users": {"name": "Users"},
-      "last_result": {"name": "Last result"}
+      "users": {
+        "name": "Users"
+      },
+      "last_result": {
+        "name": "Last result"
+      },
+      "last_unlocked_by": {
+        "name": "Last unlocked by"
+      }
+    },
+    "event": {
+      "unlock": {
+        "name": "Unlock"
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Link the Zigbee2MQTT lock",
+        "description": "Choose the same physical lock in Zigbee2MQTT to see who unlocked it. Nothing is changed in Zigbee2MQTT.",
+        "data": {
+          "zigbee_lock": "Zigbee2MQTT lock"
+        }
+      }
     }
   }
 }

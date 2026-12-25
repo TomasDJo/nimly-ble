@@ -1,6 +1,7 @@
 {
   "domain": "nimly_ble",
   "name": "Nimly BLE Lock Management",
+  "after_dependencies": ["mqtt", "person"],
   "bluetooth": [
     {"service_data_uuid": "0000fd00-0000-1000-8000-00805f9b34fb"}
   ],
@@ -12,5 +13,5 @@
   "iot_class": "assumed_state",
   "issue_tracker": "https://github.com/TomasDJo/nimly-ble/issues",
   "requirements": [],
-  "version": "0.2.0"
+  "version": "0.3.0"
 }

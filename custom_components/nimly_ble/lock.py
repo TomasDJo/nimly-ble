@@ -15,7 +15,8 @@ from .entity import NimlyEntity
 async def async_setup_entry(
     hass: HomeAssistant, entry: NimlyConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    async_add_entities([NimlyLockEntity(entry.runtime_data, "lock")])
+    if entry.runtime_data.enrollment:
+        async_add_entities([NimlyLockEntity(entry.runtime_data, "lock")])
 
 
 class NimlyLockEntity(NimlyEntity, LockEntity, RestoreEntity):

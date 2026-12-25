@@ -189,13 +189,13 @@ async def test_users(hass, lock):
     call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
     await call("enroll_fingerprint", {"name": "Tomas"})
     await call("enroll_rfid", {})
-    await call("name_slot", {"slot": 151, "name": "Already there"})
+    await call("assign", {"type": "fingerprint", "slot": 151, "name": "Already there"})
     await call("enroll_fingerprint", {"name": "Next"})
     assert [(u["slot"], u["name"]) for u in users(hass)] == [
         (150, "Tomas"), (151, "Already there"), (152, "Next"), (900, "Tag 900"),
     ]
     await call("clear_slot", {"slot": 150})
-    await call("name_slot", {"slot": 151})
+    await call("unassign", {"type": "fingerprint", "slot": 151})
     assert [u["slot"] for u in users(hass)] == [152, 900]
     await hass.config_entries.async_reload(entry.entry_id)
     await hass.async_block_till_done()
@@ -259,3 +259,165 @@ async def test_card_is_served(hass, lock, hass_client):
     client = await hass_client()
     response = await client.get("/nimly_ble/nimly-ble-card.js")
     assert response.status == 200 and "nimly-ble-card" in await response.text()
+
+
+IEEE = "0xf4ce36d62edc7be3"
+ZIGBEE = f"{IEEE}_lock_zigbee2mqtt"
+
+
+def zigbee_lock(hass):
+    from homeassistant.helpers import entity_registry as er
+    from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+    mqtt = MockConfigEntry(domain="mqtt")
+    mqtt.add_to_hass(hass)
+    registry = er.async_get(hass)
+    entity = registry.async_get_or_create("lock", "mqtt", ZIGBEE, suggested_object_id="z", config_entry=mqtt).entity_id
+    sensors = {
+        key: registry.async_get_or_create(
+            "sensor", "mqtt", f"{IEEE}_{key}_zigbee2mqtt", suggested_object_id=f"z_{key}", config_entry=mqtt
+        ).entity_id
+        for key in ("action", "action_user", "action_source_name")
+    }
+    hass.states.async_set(entity, "locked")
+    for sensor in sensors.values():
+        hass.states.async_set(sensor, "")
+    return sensors
+
+
+async def zigbee_says(hass, sensors, action, user, source):
+    """In the order Zigbee2MQTT entities were seen to update."""
+    for values in (("", "", ""), (source, user, action)):
+        for key, value in zip(("action_source_name", "action_user", "action"), values):
+            hass.states.async_set(sensors[key], value)
+    await settled(hass)
+
+
+async def settled(hass):
+    import asyncio
+    await hass.async_block_till_done()
+    await asyncio.sleep(0.3)
+    await hass.async_block_till_done()
+
+
+def last_unlock(hass):
+    return next(s for s in hass.states.async_all("sensor") if s.entity_id.endswith("last_unlocked_by"))
+
+
+async def linked(hass, lock, key=True):
+    sensors = zigbee_lock(hass)
+    if key:
+        form = await submit(hass, await start(hass))
+    else:
+        flow = await start(hass, device_id=b"abcdef")
+        await submit(hass, flow)
+        form = await submit(hass, flow, {})
+    assert form["step_id"] == "zigbee"
+    result = await submit(hass, form, {"zigbee_lock": ZIGBEE})
+    assert result["type"] == "create_entry", result
+    if key:
+        await advertise(hass, device_id=Enrollment.from_dict(result["data"]["enrollment"]).device_id)
+    return result["result"], sensors
+
+
+async def test_who_unlocked(hass, lock):
+    entry, sensors = await linked(hass, lock)
+    hass.states.async_set("person.tomas", "home", {"friendly_name": "Tomas"})
+    call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
+    await call("assign", {"type": "pin", "slot": 1, "person": "person.tomas"})
+    await call("enroll_fingerprint", {"person": "person.tomas"})
+    event = next(s.entity_id for s in hass.states.async_all("event"))
+
+    seen = []
+    for user, source, name, person in (
+        ("1", "keypad", "Tomas", "person.tomas"),
+        ("1", "keypad", "Tomas", "person.tomas"),
+        ("150", "fingerprintsensor", "Tomas", "person.tomas"),
+        ("1", "fingerprintsensor", "Fingerprint 1", None),
+        ("0", "keypad", "Master PIN", None),
+        ("0", "unattributed", "Not identified", None),
+    ):
+        await zigbee_says(hass, sensors, "unlock", user, source)
+        state = last_unlock(hass)
+        assert (state.state, state.attributes["person"]) == (name, person)
+        assert hass.states.get(event).attributes["name"] == name
+        seen.append(hass.states.get(event).state)
+        await zigbee_says(hass, sensors, "lock", "0", "unattributed")
+        assert last_unlock(hass).state == name
+    assert len(set(seen)) == 6
+
+    await zigbee_says(hass, sensors, "unlock", "1", "keypad")
+    hass.states.async_set("person.tomas", "home", {"friendly_name": "T"})
+    with pytest.raises(ServiceValidationError):
+        await call("assign", {"type": "pin", "slot": 2, "person": "person.nobody"})
+    with pytest.raises(ServiceValidationError):
+        await call("assign", {"type": "pin", "slot": 2})
+
+
+async def test_restart_is_not_an_unlock(hass, lock):
+    entry, sensors = await linked(hass, lock)
+    await zigbee_says(hass, sensors, "unlock", "1", "keypad")
+    before = last_unlock(hass).attributes["at"]
+    event = next(s.entity_id for s in hass.states.async_all("event"))
+    fired = hass.states.get(event).state
+    for old in ("unavailable", "unknown"):
+        for sensor in sensors.values():
+            hass.states.async_set(sensor, old)
+        for key, value in (("action_source_name", "keypad"), ("action_user", "2"), ("action", "unlock")):
+            hass.states.async_set(sensors[key], value)
+        await settled(hass)
+        assert last_unlock(hass).attributes["at"] == before
+        assert hass.states.get(event).state == fired
+
+
+async def test_lock_without_key_then_reset(hass, lock):
+    entry, sensors = await linked(hass, lock, key=False)
+    assert not lock.links and not [s for s in hass.states.async_all("lock") if s.entity_id != "lock.z"]
+    call = lambda service, data: hass.services.async_call(DOMAIN, service, data, blocking=True)
+    await call("assign", {"type": "pin", "slot": 3, "name": "Guest"})
+    await zigbee_says(hass, sensors, "unlock", "3", "keypad")
+    assert last_unlock(hass).state == "Guest"
+    with pytest.raises(ServiceValidationError, match="Bluetooth key"):
+        await call("set_pin", {"pin": "1234"})
+    assert not lock.links
+
+    await advertise(hass)
+    flow = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": "reconfigure", "entry_id": entry.entry_id}
+    )
+    result = await submit(hass, flow)
+    assert result["reason"] == "reconfigure_successful", result
+    assert entry.data["enrollment"] and [u["name"] for u in users(hass)] == ["Guest"]
+    await advertise(hass, device_id=Enrollment.from_dict(entry.data["enrollment"]).device_id)
+    await call("set_pin", {"pin": "1234", "name": "New"})
+    assert lock.pins == {800: "1234"}
+
+
+async def test_link_can_be_changed_and_follows_renames(hass, lock):
+    from homeassistant.helpers import entity_registry as er
+    entry, _ = await added(hass, lock)
+    assert not hass.states.async_all("event")
+    sensors = zigbee_lock(hass)
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(form["flow_id"], {"zigbee_lock": ZIGBEE})
+    await hass.async_block_till_done()
+    er.async_get(hass).async_update_entity(sensors["action"], new_entity_id="sensor.renamed")
+    await hass.async_block_till_done()
+    sensors["action"] = "sensor.renamed"
+    hass.states.async_set("sensor.renamed", "")
+    await zigbee_says(hass, sensors, "unlock", "7", "rfid")
+    assert last_unlock(hass).state == "Tag 7"
+    form = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(form["flow_id"], {})
+    await hass.async_block_till_done()
+    assert entry.runtime_data.zigbee_lock is None
+
+
+async def test_old_user_list_is_kept(hass, lock, hass_storage):
+    entry, _ = await added(hass, lock)
+    await hass.config_entries.async_unload(entry.entry_id)
+    key = f"{DOMAIN}.users.{entry.entry_id}"
+    hass_storage[key] = {"version": 1, "minor_version": 1, "key": key, "data": {"150": "Tomas"}}
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert users(hass) == [{"type": "fingerprint", "slot": 150, "person": None, "name": "Tomas"}]

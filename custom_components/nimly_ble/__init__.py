@@ -1,6 +1,7 @@
 """Nimly BLE: advanced lock management over Bluetooth."""
 from __future__ import annotations
 
+import logging
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -12,18 +13,22 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
-from homeassistant.helpers import config_validation as cv, device_registry as dr
+from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
+from homeassistant.helpers.event import async_track_entity_registry_updated_event
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
 
-from .const import CARD_URL, DOMAIN
+from .const import CARD_URL, CONF_ZIGBEE_LOCK, DOMAIN
 from .keystore import async_save
-from .lock_client import NimlyLock
+from .lock_client import SLOTS, NimlyLock, Owner
+from .zigbee import find_sensors, track_unlocks
 
-PLATFORMS = [Platform.BUTTON, Platform.LOCK, Platform.SENSOR]
+_LOGGER = logging.getLogger(__name__)
+
+PLATFORMS = [Platform.BUTTON, Platform.EVENT, Platform.LOCK, Platform.SENSOR]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 type NimlyConfigEntry = ConfigEntry[NimlyLock]
@@ -42,10 +47,32 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: NimlyConfigEntry) -> bool:
     lock = NimlyLock(hass, entry)
     await lock.async_load()
-    await async_save(hass, lock.address, lock.enrollment)
+    if lock.enrollment:
+        await async_save(hass, lock.address, lock.enrollment)
     entry.runtime_data = lock
+    _link_zigbee(hass, entry)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
+
+
+def _link_zigbee(hass: HomeAssistant, entry: NimlyConfigEntry) -> None:
+    unique_id = entry.options.get(CONF_ZIGBEE_LOCK)
+    if not unique_id:
+        return
+    zigbee_lock = er.async_get(hass).async_get_entity_id("lock", "mqtt", unique_id)
+    sensors = find_sensors(hass, unique_id)
+    if zigbee_lock is None or sensors is None:
+        _LOGGER.warning("The Zigbee2MQTT lock linked to %s was not found; choose it again in its settings", entry.title)
+        return
+    entry.runtime_data.zigbee_lock = zigbee_lock
+    entry.async_on_unload(track_unlocks(hass, sensors, entry.runtime_data.async_unlocked))
+
+    @callback
+    def renamed(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        if event.data["action"] == "remove" or "old_entity_id" in event.data:
+            hass.config_entries.async_schedule_reload(entry.entry_id)
+
+    entry.async_on_unload(async_track_entity_registry_updated_event(hass, [zigbee_lock, *sensors.values()], renamed))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: NimlyConfigEntry) -> bool:
@@ -69,6 +96,16 @@ def _find_lock(hass: HomeAssistant, device_id: str | None) -> NimlyLock:
     return entries[0].runtime_data
 
 
+def _owner(hass: HomeAssistant, data: dict[str, Any]) -> Owner | None:
+    if person := data.get("person"):
+        state = hass.states.get(person)
+        if state is None or state.domain != "person":
+            raise ServiceValidationError(f"{person} is not a person")
+        return Owner(state.name, person)
+    name = data.get("name", "").strip()
+    return Owner(name) if name else None
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "nimly_ble/set_pin",
@@ -76,6 +113,7 @@ def _find_lock(hass: HomeAssistant, device_id: str | None) -> NimlyLock:
         vol.Required("pin"): str,
         vol.Optional("master", default=False): bool,
         vol.Optional("name"): str,
+        vol.Optional("person"): str,
         vol.Optional("slot"): int,
     }
 )
@@ -89,7 +127,7 @@ async def ws_set_pin(hass: HomeAssistant, connection: websocket_api.ActiveConnec
             await lock.async_set_master_pin(msg["pin"])
             slot = 0
         else:
-            slot = await lock.async_set_pin(msg["pin"], msg.get("name"), msg.get("slot"))
+            slot = await lock.async_set_pin(msg["pin"], _owner(hass, msg), msg.get("slot"))
     except HomeAssistantError as err:
         connection.send_error(msg["id"], "nimly_ble_error", str(err))
         return
@@ -105,21 +143,28 @@ def _register_services(hass: HomeAssistant) -> None:
         async_register_admin_service(hass, DOMAIN, name, handle, schema)
 
     slot = {vol.Required("slot"): vol.Coerce(int)}
-    new_user = {vol.Optional("name"): cv.string, vol.Optional("slot"): vol.Coerce(int)}
+    owner = {vol.Optional("name"): cv.string, vol.Optional("person"): cv.entity_domain("person")}
+    new_user = {**owner, vol.Optional("slot"): vol.Coerce(int)}
+    existing = {
+        vol.Required("type"): vol.In(list(SLOTS)),
+        vol.Required("slot"): vol.All(vol.Coerce(int), vol.Range(0, 999)),
+    }
+
+    async def assign(lock: NimlyLock, data: dict[str, Any]) -> None:
+        if (new_owner := _owner(hass, data)) is None:
+            raise ServiceValidationError("Choose a person or enter a name")
+        await lock.async_assign(data["type"], data["slot"], new_owner)
 
     register("set_master_pin", {vol.Required("pin"): cv.string}, lambda lock, d: lock.async_set_master_pin(d["pin"]))
     register(
         "set_pin",
         {vol.Required("pin"): cv.string, **new_user},
-        lambda lock, d: lock.async_set_pin(d["pin"], d.get("name"), d.get("slot")),
+        lambda lock, d: lock.async_set_pin(d["pin"], _owner(hass, d), d.get("slot")),
     )
     register(
-        "enroll_fingerprint", new_user, lambda lock, d: lock.async_scan("fingerprint", d.get("name"), d.get("slot"))
+        "enroll_fingerprint", new_user, lambda lock, d: lock.async_scan("fingerprint", _owner(hass, d), d.get("slot"))
     )
-    register("enroll_rfid", new_user, lambda lock, d: lock.async_scan("rfid", d.get("name"), d.get("slot")))
+    register("enroll_rfid", new_user, lambda lock, d: lock.async_scan("rfid", _owner(hass, d), d.get("slot")))
     register("clear_slot", slot, lambda lock, d: lock.async_clear(d["slot"]))
-    register(
-        "name_slot",
-        {**slot, vol.Optional("name", default=""): cv.string},
-        lambda lock, d: lock.async_name_slot(d["slot"], d["name"]),
-    )
+    register("assign", {**existing, **owner}, assign)
+    register("unassign", existing, lambda lock, d: lock.async_assign(d["type"], d["slot"], None))

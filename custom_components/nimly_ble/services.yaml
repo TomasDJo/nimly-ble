@@ -31,9 +31,16 @@ set_pin:
       required: true
       selector:
         text:
+    person:
+      name: Person
+      description: Who it belongs to. Use Name instead for guests.
+      required: false
+      selector:
+        entity:
+          domain: person
     name:
       name: Name
-      description: Shown in the user list.
+      description: For guests who are not a person in Home Assistant.
       required: false
       selector:
         text:
@@ -57,9 +64,16 @@ enroll_fingerprint:
       selector:
         device:
           integration: nimly_ble
+    person:
+      name: Person
+      description: Who it belongs to. Use Name instead for guests.
+      required: false
+      selector:
+        entity:
+          domain: person
     name:
       name: Name
-      description: Shown in the user list.
+      description: For guests who are not a person in Home Assistant.
       required: false
       selector:
         text:
@@ -83,9 +97,16 @@ enroll_rfid:
       selector:
         device:
           integration: nimly_ble
+    person:
+      name: Person
+      description: Who it belongs to. Use Name instead for guests.
+      required: false
+      selector:
+        entity:
+          domain: person
     name:
       name: Name
-      description: Shown in the user list.
+      description: For guests who are not a person in Home Assistant.
       required: false
       selector:
         text:
@@ -119,9 +140,9 @@ clear_slot:
           max: 999
           mode: box
 
-name_slot:
-  name: Name a slot
-  description: Change only the name in the user list, for users already on the lock. An empty name removes the slot from the list without touching the lock.
+assign:
+  name: Assign to person
+  description: Say who a PIN, fingerprint or tag already on the lock belongs to. Does not contact the lock.
   fields:
     device_id:
       name: Lock
@@ -129,18 +150,69 @@ name_slot:
       selector:
         device:
           integration: nimly_ble
+    type:
+      name: Type
+      required: true
+      selector:
+        select:
+          options:
+            - label: PIN code
+              value: pin
+            - label: Fingerprint
+              value: fingerprint
+            - label: Tag
+              value: rfid
     slot:
-      name: Slot
-      description: Slot number.
+      name: ID
+      description: The ID Zigbee2MQTT reports when it is used.
       required: true
       selector:
         number:
-          min: 150
+          min: 0
           max: 999
           mode: box
+    person:
+      name: Person
+      description: Who it belongs to. Use Name instead for guests.
+      required: false
+      selector:
+        entity:
+          domain: person
     name:
       name: Name
-      description: Shown in the user list.
+      description: For guests who are not a person in Home Assistant.
       required: false
       selector:
         text:
+
+unassign:
+  name: Remove assignment
+  description: Take a PIN, fingerprint or tag off the user list. It keeps working on the lock.
+  fields:
+    device_id:
+      name: Lock
+      description: Only needed with more than one lock.
+      selector:
+        device:
+          integration: nimly_ble
+    type:
+      name: Type
+      required: true
+      selector:
+        select:
+          options:
+            - label: PIN code
+              value: pin
+            - label: Fingerprint
+              value: fingerprint
+            - label: Tag
+              value: rfid
+    slot:
+      name: ID
+      description: The ID Zigbee2MQTT reports when it is used.
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 999
+          mode: box

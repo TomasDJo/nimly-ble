@@ -13,7 +13,8 @@ from .entity import NimlyEntity
 async def async_setup_entry(
     hass: HomeAssistant, entry: NimlyConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    async_add_entities([RefreshBatteryButton(entry.runtime_data, "refresh_battery")])
+    if entry.runtime_data.enrollment:
+        async_add_entities([RefreshBatteryButton(entry.runtime_data, "refresh_battery")])
 
 
 class RefreshBatteryButton(NimlyEntity, ButtonEntity):

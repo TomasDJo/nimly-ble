@@ -6,4 +6,5 @@ SCAN_RESPONSE_TIMEOUT_S = 60.0
 CONF_ENROLLMENT = "enrollment"
 CONF_ADDRESS = "address"
 CONF_NAME = "name"
+CONF_ZIGBEE_LOCK = "zigbee_lock"
 CARD_URL = "/nimly_ble/nimly-ble-card.js"

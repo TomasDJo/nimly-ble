@@ -11,28 +11,34 @@ Each lock gets a device with:
 - a **lock** entity (lock and unlock; the state is the last one seen over Bluetooth, not live)
 - **sensors** for battery, users, last result and signal strength
 - a **refresh battery** button
+- **last unlocked by** and an **unlock event**, when linked to the same lock in Zigbee2MQTT
 
 Home Assistant connects only when you do something, then disconnects. Nothing polls the lock.
 
 ### Dashboard card
 
-The card is included and loads by itself. Edit a dashboard, choose **Add card** and search for "Nimly". It shows status, battery and users, and lets administrators add and remove PINs, fingerprints and tags.
+The card is included and loads by itself. Edit a dashboard, choose **Add card** and search for "Nimly". It shows status, battery and who has access, and lets administrators add and remove PINs, fingerprints and tags for each person.
 
 ```yaml
 type: custom:nimly-ble-card
-entity: lock.front_door            # the Nimly BLE lock
+entity: lock.front_door            # any entity of the Nimly BLE lock
 title: Front door                  # optional
-# Optional: live status and "last unlocked by" from Zigbee2MQTT or ZHA
-status_entity: lock.front_door_zigbee
-last_user_entity: sensor.front_door_last_unlock_user
-last_source_entity: sensor.front_door_last_unlock_source
 ```
 
 If the card is missing right after installing, reload the browser page.
 
-### The user list
+### People
 
-The lock cannot list its PINs, fingerprints or tags, so the list is Home Assistant's own. Users added at the keypad or in another app are not in it. Add their names with `nimly_ble.name_slot`. Saving to a slot that is already in use on the lock may overwrite it.
+Every PIN, fingerprint and tag belongs to a Home Assistant person, or to a plain name for guests. The lock cannot list what is on it, so the list is Home Assistant's own. For something added at the keypad, in Zigbee2MQTT or in another app, tick **Already on the lock** in the card and enter its ID. Saving to an ID that is already in use on the lock may overwrite it.
+
+### Who unlocked (Zigbee2MQTT)
+
+Choose the same physical lock from Zigbee2MQTT during setup, or later under **Configure** on the integration. This integration then only reads the action sensors Zigbee2MQTT already has; it changes nothing there.
+
+- `sensor.*_last_unlocked_by` shows the person's name. Attributes: `person`, `method` (`pin`, `fingerprint`, `rfid`), `slot`, `assigned`, `at`.
+- `event.*_unlock` fires on every unlock, also when the same person unlocks twice. Use this one in automations; it has the same attributes plus `name`.
+
+Without a Zigbee2MQTT lock everything else still works. Bluetooth alone cannot tell who unlocked, because Home Assistant is only connected while it is changing something.
 
 ### Actions (administrators only)
 
@@ -43,7 +49,8 @@ The lock cannot list its PINs, fingerprints or tags, so the list is Home Assista
 | `nimly_ble.enroll_fingerprint` | Add a fingerprint (slots 150-199) |
 | `nimly_ble.enroll_rfid` | Add a tag (slots 900-999) |
 | `nimly_ble.clear_slot` | Delete whatever is in a slot |
-| `nimly_ble.name_slot` | Change only the name in the list |
+| `nimly_ble.assign` | Say who something already on the lock belongs to |
+| `nimly_ble.unassign` | Take it off the list; it keeps working on the lock |
 
 Home Assistant can record action data, PINs included. The card sends PINs another way that is not recorded, so prefer the card for PINs.
 
@@ -77,7 +84,7 @@ Other Nimly/Onesti locks with the Connect Module may work but are untested.
 Locks in range are discovered. Otherwise go to **Settings > Devices & services > Add integration > Nimly BLE Lock Management**.
 
 - **Factory-reset lock:** Home Assistant claims it and creates its owner key. If the connection drops midway, submit again to continue.
-- **Lock with an owner** (set up by an app, hub or another Home Assistant): paste the enrollment JSON for that exact lock. Without it, the lock needs a factory reset first.
+- **Lock with an owner** (set up by an app, hub or another Home Assistant): paste the enrollment JSON for that exact lock. Without it you can still see who unlocks, but adding and removing needs a factory reset first. After the reset, choose **Reconfigure** on the integration.
 
 ### The owner key
 

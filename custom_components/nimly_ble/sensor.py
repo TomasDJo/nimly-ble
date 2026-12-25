@@ -14,10 +14,11 @@ from homeassistant.components.sensor import (
 from homeassistant.const import PERCENTAGE, SIGNAL_STRENGTH_DECIBELS_MILLIWATT, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import dt as dt_util
 
 from . import NimlyConfigEntry
-from .entity import NimlyEntity
-from .lock_client import slot_type
+from .entity import NimlyEntity, unlock_attributes
+from .lock_client import Unlock
 
 SCAN_INTERVAL = timedelta(minutes=5)
 
@@ -26,14 +27,12 @@ async def async_setup_entry(
     hass: HomeAssistant, entry: NimlyConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
     lock = entry.runtime_data
-    async_add_entities(
-        [
-            BatterySensor(lock, "battery"),
-            UsersSensor(lock, "users"),
-            LastResultSensor(lock, "last_result"),
-            SignalSensor(lock, "signal"),
-        ]
-    )
+    entities: list[SensorEntity] = [UsersSensor(lock, "users"), SignalSensor(lock, "signal")]
+    if lock.enrollment:
+        entities += [BatterySensor(lock, "battery"), LastResultSensor(lock, "last_result")]
+    if lock.zigbee_lock:
+        entities.append(LastUnlockSensor(lock, "last_unlocked_by"))
+    async_add_entities(entities)
 
 
 class BatterySensor(NimlyEntity, RestoreSensor):
@@ -65,10 +64,34 @@ class UsersSensor(NimlyEntity, SensorEntity):
     def extra_state_attributes(self) -> dict[str, Any]:
         return {
             "users": [
-                {"slot": slot, "name": name, "type": slot_type(slot)}
-                for slot, name in sorted(self._lock.users.items())
-            ]
+                {"type": kind, "slot": slot, "person": owner.person, "name": self._lock.owner_name(owner)}
+                for (kind, slot), owner in sorted(self._lock.users.items())
+            ],
+            "has_key": self._lock.enrollment is not None,
+            "zigbee_lock": self._lock.zigbee_lock,
         }
+
+
+class LastUnlockSensor(NimlyEntity, RestoreSensor):
+    _attr_translation_key = "last_unlocked_by"
+
+    @property
+    def native_value(self) -> str | None:
+        return self._lock.last_unlock.name if self._lock.last_unlock else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        return unlock_attributes(self._lock.last_unlock)
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        last = await self.async_get_last_state()
+        at = dt_util.parse_datetime(str(last.attributes.get("at"))) if last else None
+        if self._lock.last_unlock is None and last and at:
+            get = last.attributes.get
+            self._lock.last_unlock = Unlock(
+                last.state, get("person"), get("method"), get("slot"), bool(get("assigned")), at
+            )
 
 
 class LastResultSensor(NimlyEntity, SensorEntity):

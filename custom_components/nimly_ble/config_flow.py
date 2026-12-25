@@ -8,12 +8,20 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlowWithReload,
+)
+from homeassistant.core import HomeAssistant, callback
 
 from .ble import BleError, BleSecurityError, Enrollment, enroll, resume_enrollment
-from .const import CONF_ADDRESS, CONF_ENROLLMENT, CONF_NAME, DOMAIN
+from .const import CONF_ADDRESS, CONF_ENROLLMENT, CONF_NAME, CONF_ZIGBEE_LOCK, DOMAIN
 from .ha_bluetooth import FoundLock, async_discovered_locks, async_open_session, lock_advertisement
 from .keystore import async_load, save_now
+from .zigbee import linkable_locks
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -23,11 +31,28 @@ def _lock_name(name: str) -> str:
     return name.encode("ascii", "ignore").decode()[:8].strip() or "Nimly"
 
 
+def _zigbee_schema(hass: HomeAssistant) -> vol.Schema:
+    return vol.Schema({vol.Optional(CONF_ZIGBEE_LOCK): vol.In(linkable_locks(hass))})
+
+
 class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
     _address: str = ""
     _name: str = ""
+    _enrollment: Enrollment | None = None
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> NimlyBleOptionsFlow:
+        return NimlyBleOptionsFlow()
+
+    async def async_step_reconfigure(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Get the key for a lock that was added without one, or was reset. Keeps its users."""
+        entry = self._get_reconfigure_entry()
+        self._address = entry.data[CONF_ADDRESS]
+        self._name = entry.data[CONF_NAME]
+        return await self.async_step_confirm()
 
     async def async_step_bluetooth(self, discovery_info: BluetoothServiceInfoBleak) -> ConfigFlowResult:
         if lock_advertisement(discovery_info) is None:
@@ -72,17 +97,17 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
         saved = await async_load(self.hass, self._address)
 
         if saved and saved.complete and advertisement.matches(saved.device_id):
-            return self._create(saved)
+            return await self._async_finish(saved)
         try:
             if saved and not saved.complete:
                 try:
-                    return self._create(await self._async_enroll(resume=saved))
+                    return await self._async_finish(await self._async_enroll(resume=saved))
                 except BleSecurityError:
                     # Reset since the interrupted attempt, so the saved key is void.
                     if advertisement.enrolled:
                         raise
             if not advertisement.enrolled:
-                return self._create(await self._async_enroll())
+                return await self._async_finish(await self._async_enroll())
         except BleError as err:
             _LOGGER.error("Enrollment of %s failed: %s", self._address, err)
             return self._confirm_error("enroll_failed", placeholders)
@@ -104,7 +129,11 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_import_enrollment(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
-        if user_input is not None:
+        if user_input is not None and not user_input.get("enrollment_json", "").strip():
+            if self.source != SOURCE_RECONFIGURE:
+                return await self._async_finish(None)
+            errors["enrollment_json"] = "invalid_enrollment"
+        elif user_input is not None:
             try:
                 data = json.loads(user_input["enrollment_json"])
                 if not isinstance(data, dict):
@@ -119,20 +148,50 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
                 elif not found[0].advertisement.matches(enrollment.device_id):
                     errors["enrollment_json"] = "wrong_lock"
                 else:
-                    return self._create(enrollment)
+                    return await self._async_finish(enrollment)
         return self.async_show_form(
             step_id="import_enrollment",
-            data_schema=vol.Schema({vol.Required("enrollment_json"): str}),
+            data_schema=vol.Schema({vol.Optional("enrollment_json"): str}),
             description_placeholders={"name": self._name, "address": self._address},
             errors=errors,
         )
 
-    def _create(self, enrollment: Enrollment) -> ConfigFlowResult:
+    async def _async_finish(self, enrollment: Enrollment | None) -> ConfigFlowResult:
+        self._enrollment = enrollment
+        if self.source == SOURCE_RECONFIGURE:
+            return self.async_update_reload_and_abort(
+                self._get_reconfigure_entry(), data_updates={CONF_ENROLLMENT: enrollment and enrollment.to_dict()}
+            )
+        if linkable_locks(self.hass):
+            return await self.async_step_zigbee()
+        return self._create({})
+
+    async def async_step_zigbee(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self._create(user_input)
+        return self.async_show_form(
+            step_id="zigbee",
+            data_schema=_zigbee_schema(self.hass),
+            description_placeholders={"name": self._name},
+        )
+
+    def _create(self, options: dict[str, Any]) -> ConfigFlowResult:
         return self.async_create_entry(
             title=self._name,
             data={
                 CONF_ADDRESS: self._address,
                 CONF_NAME: self._name,
-                CONF_ENROLLMENT: enrollment.to_dict(),
+                CONF_ENROLLMENT: self._enrollment and self._enrollment.to_dict(),
             },
+            options=options,
+        )
+
+
+class NimlyBleOptionsFlow(OptionsFlowWithReload):
+    async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is not None:
+            return self.async_create_entry(data=user_input)
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(_zigbee_schema(self.hass), self.config_entry.options),
         )

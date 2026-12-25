@@ -1,12 +1,26 @@
 """Shared base for Nimly BLE entities."""
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
 from .const import CONF_NAME, DOMAIN
-from .lock_client import NimlyLock
+from .lock_client import NimlyLock, Unlock
+
+
+def unlock_attributes(unlock: Unlock | None) -> dict[str, Any] | None:
+    if unlock is None:
+        return None
+    return {
+        "person": unlock.person,
+        "method": unlock.method,
+        "slot": unlock.slot,
+        "assigned": unlock.assigned,
+        "at": unlock.at.isoformat(),
+    }
 
 
 class NimlyEntity(Entity):

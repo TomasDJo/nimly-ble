@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict, dataclass
+from datetime import datetime
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_FRIENDLY_NAME
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .ble import (
     FINGERPRINT_SLOTS,
@@ -42,12 +46,39 @@ SCAN = {
 }
 
 
+type Key = tuple[str, int]
+
+
+@dataclass(frozen=True, slots=True)
+class Owner:
+    """Who a credential belongs to: a person entity, or just a name."""
+
+    name: str
+    person: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Unlock:
+    name: str
+    person: str | None
+    method: str | None
+    slot: int | None
+    assigned: bool
+    at: datetime
+
+
+class _UserStore(Store[dict[str, dict[str, Any]]]):
+    async def _async_migrate_func(self, old_major_version: int, old_minor_version: int, old_data: dict) -> dict:
+        # Version 1 was {slot: name}, with Bluetooth slots only.
+        return {f"{slot_type(int(slot))}:{slot}": {"name": name, "person": None} for slot, name in old_data.items()}
+
+
 def slot_type(slot: int) -> str:
     for kind, slots in SLOTS.items():
         if slot in slots:
             return kind
     raise ServiceValidationError(
-        f"Slot {slot} is not valid. Use 800-899 for PINs, 150-199 for fingerprints or 900-999 for tags"
+        f"Slot {slot} cannot be changed over Bluetooth. Use 800-899 for PINs, 150-199 for fingerprints or 900-999 for tags"
     )
 
 
@@ -58,17 +89,23 @@ class NimlyLock:
         self.hass = hass
         self.entry = entry
         self.address: str = entry.data[CONF_ADDRESS]
-        self.enrollment = Enrollment.from_dict(entry.data[CONF_ENROLLMENT])
-        self.users: dict[int, str] = {}
+        key = entry.data.get(CONF_ENROLLMENT)
+        self.enrollment = Enrollment.from_dict(key) if key else None
+        self.users: dict[Key, Owner] = {}
+        self.last_unlock: Unlock | None = None
+        self.zigbee_lock: str | None = None
         self.locked: bool | None = None
         self.battery: int | None = None
         self.last_result: str | None = None
         self.signal = f"{DOMAIN}_{entry.entry_id}"
+        self.unlock_signal = f"{self.signal}_unlock"
         self._busy = asyncio.Lock()
-        self._store: Store[dict[str, str]] = Store(hass, 1, f"{DOMAIN}.users.{entry.entry_id}")
+        self._store = _UserStore(hass, 2, f"{DOMAIN}.users.{entry.entry_id}")
 
     async def async_load(self) -> None:
-        self.users = {int(slot): name for slot, name in (await self._store.async_load() or {}).items()}
+        for key, owner in (await self._store.async_load() or {}).items():
+            kind, slot = key.split(":")
+            self.users[kind, int(slot)] = Owner(**owner)
 
     async def async_remove_store(self) -> None:
         await self._store.async_remove()
@@ -76,6 +113,27 @@ class NimlyLock:
     @callback
     def _notify(self) -> None:
         async_dispatcher_send(self.hass, self.signal)
+
+    def owner_name(self, owner: Owner) -> str:
+        state = self.hass.states.get(owner.person) if owner.person else None
+        return state.attributes.get(ATTR_FRIENDLY_NAME, owner.name) if state else owner.name
+
+    @callback
+    def async_unlocked(self, method: str | None, slot: int | None) -> None:
+        """Somebody unlocked, as Zigbee2MQTT tells it."""
+        owner = self.users.get((method, slot)) if method is not None and slot is not None else None
+        if owner:
+            name = self.owner_name(owner)
+        elif method is None:
+            name = "Not identified"
+        elif (method, slot) == ("pin", 0):
+            name = "Master PIN"
+        else:
+            name = f"{LABELS[method]} {slot}"
+        person = owner.person if owner else None
+        self.last_unlock = Unlock(name, person, method, slot, owner is not None, dt_util.utcnow())
+        self._notify()
+        async_dispatcher_send(self.hass, self.unlock_signal)
 
     @callback
     def _on_event(self, event: Any) -> None:
@@ -87,16 +145,22 @@ class NimlyLock:
         self, action: Callable[[Session], Awaitable[None]] | None, *, response_timeout: float = 20.0
     ) -> None:
         """Connect, log in, run action, refresh the battery, disconnect."""
+        enrollment = self.enrollment
+        if enrollment is None:
+            raise ServiceValidationError(
+                "Home Assistant does not have the Bluetooth key for this lock. "
+                "Factory reset the lock, then choose Reconfigure on the integration"
+            )
         async with self._busy:
             try:
                 async with async_open_session(
                     self.hass,
-                    device_id=self.enrollment.device_id,
+                    device_id=enrollment.device_id,
                     address=self.address,
                     response_timeout=response_timeout,
                 ) as session:
                     session.add_event_listener(self._on_event)
-                    await authenticate_owner(session, self.enrollment.owner_credential)
+                    await authenticate_owner(session, enrollment.owner_credential)
                     if action is not None:
                         await action(session)
                     try:
@@ -145,22 +209,22 @@ class NimlyLock:
                 )
             return slot
         for candidate in SLOTS[kind]:
-            if candidate not in self.users:
+            if (kind, candidate) not in self.users:
                 return candidate
         raise ServiceValidationError(f"No free {LABELS[kind]} slots")
 
-    async def async_set_pin(self, pin: str, name: str | None, slot: int | None) -> int:
+    async def async_set_pin(self, pin: str, owner: Owner | None, slot: int | None) -> int:
         slot = self._pick_slot("pin", slot)
         command = _build(commands.pin_code_set, slot, pin)
 
         async def action(session: Session) -> None:
             await session.send(command, skip_app_gates=True)
-            await self._remember(slot, name)
+            await self._remember("pin", slot, owner)
 
         await self._run(action)
         return slot
 
-    async def async_scan(self, kind: str, name: str | None, slot: int | None) -> int:
+    async def async_scan(self, kind: str, owner: Owner | None, slot: int | None) -> int:
         slot = self._pick_slot(kind, slot)
         build, parse = SCAN[kind]
 
@@ -169,7 +233,7 @@ class NimlyLock:
             if result.status != LockStatusId.OK:
                 status = getattr(result.status, "name", result.status)
                 raise BleError(f"The lock did not save the {LABELS[kind].lower()} ({status})")
-            await self._remember(slot, name)
+            await self._remember(kind, slot, owner)
 
         await self._run(action, response_timeout=SCAN_RESPONSE_TIMEOUT_S)
         return slot
@@ -179,30 +243,30 @@ class NimlyLock:
 
         async def action(session: Session) -> None:
             await session.send(CLEAR[kind](slot), skip_app_gates=True)
-            name = self.users.pop(slot, None)
+            owner = self.users.pop((kind, slot), None)
             await self._save_users()
-            self.last_result = f"{LABELS[kind]} removed from slot {slot}" + (f" ({name})" if name else "")
+            self.last_result = f"{LABELS[kind]} removed from slot {slot}" + (f" ({owner.name})" if owner else "")
 
         await self._run(action)
 
-    async def async_name_slot(self, slot: int, name: str) -> None:
-        """Change only Home Assistant's list; an empty name drops the slot from it."""
-        slot_type(slot)
-        if name.strip():
-            self.users[slot] = name.strip()
+    async def async_assign(self, kind: str, slot: int, owner: Owner | None) -> None:
+        """Change only Home Assistant's list; None takes the credential off it."""
+        if owner:
+            self.users[kind, slot] = owner
         else:
-            self.users.pop(slot, None)
+            self.users.pop((kind, slot), None)
         await self._save_users()
         self._notify()
 
-    async def _remember(self, slot: int, name: str | None) -> None:
-        label = LABELS[slot_type(slot)]
-        self.users[slot] = (name or "").strip() or self.users.get(slot) or f"{label} {slot}"
+    async def _remember(self, kind: str, slot: int, owner: Owner | None) -> None:
+        label = LABELS[kind]
+        owner = owner or self.users.get((kind, slot)) or Owner(f"{label} {slot}")
+        self.users[kind, slot] = owner
         await self._save_users()
-        self.last_result = f"{label} saved in slot {slot} ({self.users[slot]})"[:255]
+        self.last_result = f"{label} saved in slot {slot} ({owner.name})"[:255]
 
     async def _save_users(self) -> None:
-        await self._store.async_save({str(slot): name for slot, name in self.users.items()})
+        await self._store.async_save({f"{kind}:{slot}": asdict(owner) for (kind, slot), owner in self.users.items()})
 
 
 def _build(builder: Callable[..., Any], *args: Any) -> Any:
