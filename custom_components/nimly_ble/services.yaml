@@ -1,0 +1,155 @@
+set_master_pin:
+  name: Set master PIN
+  description: Set the master PIN code (slot 0) on the lock.
+  fields:
+    pin:
+      name: PIN code
+      description: The master PIN code to set.
+      required: true
+      example: "1234"
+      selector:
+        text:
+    address:
+      name: Lock address
+      description: Bluetooth address (optional if only one lock configured).
+      selector:
+        text:
+
+set_pin:
+  name: Set user PIN
+  description: Set a user PIN code in a slot (800-899).
+  fields:
+    slot:
+      name: Slot
+      description: Slot number (800-899).
+      required: true
+      example: 800
+      selector:
+        number:
+          min: 800
+          max: 899
+    pin:
+      name: PIN code
+      description: The PIN code to set.
+      required: true
+      example: "5678"
+      selector:
+        text:
+    address:
+      name: Lock address
+      selector:
+        text:
+
+clear_pin:
+  name: Clear PIN
+  description: Clear a user PIN code slot.
+  fields:
+    slot:
+      name: Slot
+      description: Slot number (800-899).
+      required: true
+      selector:
+        number:
+          min: 800
+          max: 899
+    address:
+      name: Lock address
+      selector:
+        text:
+
+enroll_fingerprint:
+  name: Enroll fingerprint
+  description: Start fingerprint enrollment on a slot (150-199). Touch the sensor repeatedly when prompted.
+  fields:
+    slot:
+      name: Slot
+      description: Slot number (150-199).
+      required: true
+      example: 150
+      selector:
+        number:
+          min: 150
+          max: 199
+    address:
+      name: Lock address
+      selector:
+        text:
+
+clear_fingerprint:
+  name: Clear fingerprint
+  description: Clear a fingerprint slot.
+  fields:
+    slot:
+      name: Slot
+      description: Slot number (150-199).
+      required: true
+      selector:
+        number:
+          min: 150
+          max: 199
+    address:
+      name: Lock address
+      selector:
+        text:
+
+enroll_rfid:
+  name: Enroll RFID tag
+  description: Start RFID tag enrollment on a slot (900-999). Present the tag when prompted.
+  fields:
+    slot:
+      name: Slot
+      description: Slot number (900-999).
+      required: true
+      example: 900
+      selector:
+        number:
+          min: 900
+          max: 999
+    address:
+      name: Lock address
+      selector:
+        text:
+
+clear_rfid:
+  name: Clear RFID tag
+  description: Clear an RFID tag slot.
+  fields:
+    slot:
+      name: Slot
+      description: Slot number (900-999).
+      required: true
+      selector:
+        number:
+          min: 900
+          max: 999
+    address:
+      name: Lock address
+      selector:
+        text:
+
+lock:
+  name: Lock
+  description: Lock the door via BLE.
+  fields:
+    address:
+      name: Lock address
+      selector:
+        text:
+
+unlock:
+  name: Unlock
+  description: Unlock the door via BLE.
+  fields:
+    address:
+      name: Lock address
+      selector:
+        text:
+
+read_battery:
+  name: Read battery
+  description: Read the lock's battery level.
+  fields:
+    address:
+      name: Lock address
+      selector:
+        text:
