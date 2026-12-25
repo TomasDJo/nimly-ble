@@ -34,9 +34,9 @@ Other Nimly/Onesti locks with the Connect Module may work but are untested.
 
 ## Installation
 
-### HACS (recommended)
+### Marketplace (recommended)
 
-1. Add this repository as a custom repository in HACS
+1. Add this repository as a custom repository in the Home Assistant Marketplace
 2. Install "Nimly BLE Lock Management"
 3. Restart Home Assistant
 
