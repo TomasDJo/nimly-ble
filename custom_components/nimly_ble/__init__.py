@@ -16,7 +16,6 @@ from homeassistant.const import Platform
 from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
 from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import config_validation as cv, device_registry as dr, entity_registry as er
-from homeassistant.helpers.event import async_track_entity_registry_updated_event
 from homeassistant.helpers.service import async_register_admin_service
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.loader import async_get_integration
@@ -24,7 +23,7 @@ from homeassistant.loader import async_get_integration
 from .const import CARD_URL, CONF_ZIGBEE_LOCK, DOMAIN
 from .keystore import async_save
 from .lock_client import SLOTS, NimlyLock, Owner
-from .zigbee import find_sensors, track_unlocks
+from .zigbee import find_link, track_unlocks
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -59,20 +58,24 @@ def _link_zigbee(hass: HomeAssistant, entry: NimlyConfigEntry) -> None:
     unique_id = entry.options.get(CONF_ZIGBEE_LOCK)
     if not unique_id:
         return
-    zigbee_lock = er.async_get(hass).async_get_entity_id("lock", "mqtt", unique_id)
-    sensors = find_sensors(hass, unique_id)
-    if zigbee_lock is None or sensors is None:
-        _LOGGER.warning("The Zigbee2MQTT lock linked to %s was not found; choose it again in its settings", entry.title)
-        return
-    entry.runtime_data.zigbee_lock = zigbee_lock
-    entry.async_on_unload(track_unlocks(hass, sensors, entry.runtime_data.async_unlocked))
+    link = find_link(hass, unique_id)
 
     @callback
-    def renamed(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
-        if event.data["action"] == "remove" or "old_entity_id" in event.data:
+    def registry_updated(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        # Pairing the lock again in Zigbee2MQTT removes its entities and later adds them back.
+        if find_link(hass, unique_id) != link:
             hass.config_entries.async_schedule_reload(entry.entry_id)
 
-    entry.async_on_unload(async_track_entity_registry_updated_event(hass, [zigbee_lock, *sensors.values()], renamed))
+    entry.async_on_unload(hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, registry_updated))
+    if link is None:
+        _LOGGER.warning(
+            "The Zigbee2MQTT lock linked to %s was not found. It is linked again when it is back; "
+            "if you removed it for good, choose another one under Configure",
+            entry.title,
+        )
+        return
+    entry.runtime_data.zigbee_lock, sensors = link
+    entry.async_on_unload(track_unlocks(hass, sensors, entry.runtime_data.async_unlocked))
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: NimlyConfigEntry) -> bool:

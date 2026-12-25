@@ -11,11 +11,14 @@
       },
       "confirm": {
         "title": "Add {name}",
-        "description": "Address: {address}\n\nA factory-reset lock is claimed automatically, which takes a few seconds. If the lock already has an owner, you will be asked for its key."
+        "description": "Address: {address}\n\nA factory-reset lock is claimed automatically, which takes a few seconds. If the lock already has an owner, you will be asked for its key.",
+        "data": {
+          "name": "Name"
+        }
       },
       "import_enrollment": {
         "title": "This lock already has an owner",
-        "description": "{name} ({address}) was set up by another app, hub or Home Assistant.\n\n**Leave the field empty** to only see who unlocks the door. You can assign the users already on the lock to people, but not add or remove any.\n\n**To manage users too**, factory reset the lock first and add it again, or paste the enrollment JSON for this exact lock.",
+        "description": "{name} ({address}) was set up by another app, hub or Home Assistant.\n\n**Leave the field empty** to only see who unlocks the door. You can assign the users already on the lock to people, but not add or remove any.\n\n**To manage users too**, reset its Bluetooth first: hold the button on the Connect Module (the small Zigbee and Bluetooth board, not the lock's own Reset button) for 10-15 seconds. Then close this window and add the lock again. It may also have to be paired again in Zigbee2MQTT.\n\nOr paste the enrollment JSON for this exact lock.",
         "data": {
           "enrollment_json": "Enrollment JSON"
         }

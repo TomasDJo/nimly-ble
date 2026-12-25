@@ -1,4 +1,9 @@
-"""Config flow: pick a lock, then enroll it, reuse a saved key, or import one."""
+"""Config flow: pick a lock, then enroll it, reuse a saved key, or import one.
+
+Home Assistant keeps the flow of a discovered lock open and calls the current step without
+input when its dialog is opened again. Every later step then goes back to confirm, so the
+lock is checked again: it may have been reset in the meantime.
+"""
 from __future__ import annotations
 
 import json
@@ -86,13 +91,13 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
             return []
 
     async def async_step_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        placeholders = {"name": self._name, "address": self._address}
         if user_input is None:
-            return self.async_show_form(step_id="confirm", description_placeholders=placeholders)
+            return self._confirm_form()
+        self._name = user_input.get(CONF_NAME, "").strip() or self._name
 
         found = self._discovered(self._address)
         if not found:
-            return self._confirm_error("lock_not_found", placeholders)
+            return self._confirm_form("lock_not_found")
         advertisement = found[0].advertisement
         saved = await async_load(self.hass, self._address)
 
@@ -107,15 +112,25 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
                     if advertisement.enrolled:
                         raise
             if not advertisement.enrolled:
-                return await self._async_finish(await self._async_enroll())
+                try:
+                    return await self._async_finish(await self._async_enroll())
+                except BleSecurityError:
+                    # Claimed earlier in this same flow, and not heard from since.
+                    if self._enrollment is None:
+                        raise
+                    return await self._async_finish(self._enrollment)
         except BleError as err:
             _LOGGER.error("Enrollment of %s failed: %s", self._address, err)
-            return self._confirm_error("enroll_failed", placeholders)
-        return await self.async_step_import_enrollment()
+            return self._confirm_form("enroll_failed")
+        return self._import_form({})
 
-    def _confirm_error(self, error: str, placeholders: dict[str, str]) -> ConfigFlowResult:
+    def _confirm_form(self, error: str | None = None) -> ConfigFlowResult:
+        rename = self.source != SOURCE_RECONFIGURE
         return self.async_show_form(
-            step_id="confirm", description_placeholders=placeholders, errors={"base": error}
+            step_id="confirm",
+            data_schema=vol.Schema({vol.Required(CONF_NAME, default=self._name): str} if rename else {}),
+            description_placeholders={"name": self._name, "address": self._address},
+            errors={"base": error} if error else None,
         )
 
     async def _async_enroll(self, resume: Enrollment | None = None) -> Enrollment:
@@ -128,12 +143,14 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
             return await enroll(session, name=_lock_name(self._name), save=save)
 
     async def async_step_import_enrollment(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None:
+            return await self.async_step_confirm()
         errors: dict[str, str] = {}
-        if user_input is not None and not user_input.get("enrollment_json", "").strip():
+        if not user_input.get("enrollment_json", "").strip():
             if self.source != SOURCE_RECONFIGURE:
                 return await self._async_finish(None)
             errors["enrollment_json"] = "invalid_enrollment"
-        elif user_input is not None:
+        else:
             try:
                 data = json.loads(user_input["enrollment_json"])
                 if not isinstance(data, dict):
@@ -149,6 +166,9 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["enrollment_json"] = "wrong_lock"
                 else:
                     return await self._async_finish(enrollment)
+        return self._import_form(errors)
+
+    def _import_form(self, errors: dict[str, str]) -> ConfigFlowResult:
         return self.async_show_form(
             step_id="import_enrollment",
             data_schema=vol.Schema({vol.Optional("enrollment_json"): str}),
@@ -163,17 +183,17 @@ class NimlyBleConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._get_reconfigure_entry(), data_updates={CONF_ENROLLMENT: enrollment and enrollment.to_dict()}
             )
         if linkable_locks(self.hass):
-            return await self.async_step_zigbee()
+            return self.async_show_form(
+                step_id="zigbee",
+                data_schema=_zigbee_schema(self.hass),
+                description_placeholders={"name": self._name},
+            )
         return self._create({})
 
     async def async_step_zigbee(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is not None:
-            return self._create(user_input)
-        return self.async_show_form(
-            step_id="zigbee",
-            data_schema=_zigbee_schema(self.hass),
-            description_placeholders={"name": self._name},
-        )
+        if user_input is None:
+            return await self.async_step_confirm()
+        return self._create(user_input)
 
     def _create(self, options: dict[str, Any]) -> ConfigFlowResult:
         return self.async_create_entry(
